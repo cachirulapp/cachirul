@@ -244,7 +244,7 @@ label.f textarea{border-radius:10px;border:1px solid var(--line);background:var(
    datos en tiempo real, inicio de sesión con código por correo o Google, fotos y lectura de cédulas. */
 (function () {
   const CFG = window.CACHIRUL || {};
-  const sb = window.supabase.createClient(CFG.url, CFG.anon, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, flowType: 'pkce' } });
+  const sb = window.supabase.createClient(CFG.url, CFG.anon, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, flowType: 'implicit' } });
   const P = window.CPLAT = { sb, league: null, session: null, roles: [], ready: null };
   window.CACHIRUL_BLOB = CFG.url + '/storage/v1/object/public/photos/';
   const $ = s => document.querySelector(s);
@@ -260,8 +260,10 @@ label.f textarea{border-radius:10px;border:1px solid var(--line);background:var(
     P.session = data.session || null;
     return P.session;
   }
+  /* el enlace del correo funciona aunque se abra en otro navegador o app: la sesión se activa donde se abra */
   sb.auth.onAuthStateChange((ev, s) => {
     const had = !!P.session; P.session = s || null;
+    if (!P.booted) return;
     if ((ev === 'SIGNED_IN' && !had) || ev === 'SIGNED_OUT') location.reload();
   });
   const uid = () => P.session && P.session.user && P.session.user.id;
@@ -283,9 +285,9 @@ label.f textarea{border-radius:10px;border:1px solid var(--line);background:var(
       e.preventDefault();
       const em = $('#pl-email').value.trim().toLowerCase(), b = e.target.querySelector('button');
       b.disabled = true; b.textContent = 'Enviando…';
-      const { error } = await sb.auth.signInWithOtp({ email: em, options: { shouldCreateUser: true, emailRedirectTo: location.href } });
+      const { error } = await sb.auth.signInWithOtp({ email: em, options: { shouldCreateUser: true, emailRedirectTo: location.origin + location.pathname } });
       if (error) { b.disabled = false; b.textContent = 'Enviarme el código'; return toast(/rate|seconds/i.test(error.message) ? 'Espera un minuto antes de pedir otro código' : 'No se pudo enviar el código. Revisa el correo.'); }
-      sheet(`<h2>Revisa tu correo</h2><p class="mute" style="margin-top:-6px">Mandamos un correo a <b>${esc(em)}</b>. Ábrelo <b>en este mismo celular o computadora</b> y toca el enlace para entrar. Si el correo trae un código, escríbelo aquí. Si no llega en un minuto, revisa spam.</p>
+      sheet(`<h2>Revisa tu correo</h2><p class="mute" style="margin-top:-6px">Mandamos un correo a <b>${esc(em)}</b>. Abre el correo y toca el enlace: entrarás en el navegador donde se abra. Si el correo trae un código, escríbelo aquí. Si no llega en un minuto, revisa spam.</p>
       <form class="fg" id="pl-code"><label class="f">Código<input id="pl-otp" inputmode="numeric" autocomplete="one-time-code" maxlength="8" required style="letter-spacing:.3em;font-size:22px;text-align:center"></label><button class="btn pri">Entrar</button></form>
       <button class="btn" id="pl-back" style="margin-top:8px">Usar otro correo</button>`);
       $('#pl-back').onclick = () => P.login(why);
@@ -508,20 +510,34 @@ label.f textarea{border-radius:10px;border:1px solid var(--line);background:var(
     $('#nl-name').oninput = e => { const s = $('#nl-slug'); if (!s.dataset.touched) s.value = sl(e.target.value); };
     $('#nl-slug').oninput = e => { e.target.dataset.touched = 1; };
     $('#go').onsubmit = e => { e.preventDefault(); const s = sl($('#go-slug').value); if (s) location.href = '/' + s + '/'; };
+    const PEND = 'cachirul-nueva-liga';
+    async function create(name, s) {
+      const b = $('#nl button.pri'); if (b) { b.disabled = true; b.textContent = 'Creando…'; }
+      const { error } = await sb.rpc('create_league', { p_slug: s, p_name: name });
+      if (error) {
+        if (b) { b.disabled = false; b.textContent = 'Crear mi liga'; }
+        $('#nl-name').value = name; $('#nl-slug').value = s; $('#nl-slug').dataset.touched = 1;
+        return toast(/duplicate|unique/i.test(error.message) ? 'Ese enlace ya está ocupado; prueba otro' : error.message);
+      }
+      location.href = '/' + s + '/#admin';
+    }
     $('#nl').onsubmit = async e => {
       e.preventDefault();
-      if (!uid()) return P.login('Para crear tu liga entra con tu correo. Te mandamos un código.');
       const name = $('#nl-name').value.trim(), s = sl($('#nl-slug').value);
-      const b = e.target.querySelector('button.pri'); b.disabled = true; b.textContent = 'Creando…';
-      const { error } = await sb.rpc('create_league', { p_slug: s, p_name: name });
-      if (error) { b.disabled = false; b.textContent = 'Crear mi liga'; return toast(/duplicate|unique/i.test(error.message) ? 'Ese enlace ya está ocupado; prueba otro' : error.message); }
-      location.href = '/' + s + '/#admin';
+      if (!uid()) { try { localStorage.setItem(PEND, JSON.stringify({ name, s })); } catch (x) {} return P.login('Para crear tu liga entra con tu correo. Al volver, la liga se crea sola.'); }
+      create(name, s);
     };
+    let pend = null; try { pend = JSON.parse(localStorage.getItem(PEND) || 'null'); } catch (x) {}
+    if (pend && pend.name && pend.s) {
+      if (uid()) { try { localStorage.removeItem(PEND); } catch (x) {} toast('Creando tu liga…'); create(pend.name, pend.s); }
+      else { $('#nl-name').value = pend.name; $('#nl-slug').value = pend.s; $('#nl-slug').dataset.touched = 1; }
+    }
   }
 
   function notFound() {
     document.title = 'Liga no encontrada · Cachirul';
     $('#lname').textContent = 'Cachirul'; $('#lsub').textContent = 'Liga no encontrada';
+    const bell = $('header .bell'); if (bell) bell.remove();
     $('#tabs').hidden = true;
     $('#main').innerHTML = `<div class="wrap"><div class="empty" style="margin-top:24px">No existe una liga en <b>cachirul.com.mx/${esc(slug)}</b>. Revisa el enlace con tu liga.<div style="margin-top:14px"><a class="btn pri" href="/">Ir al inicio</a></div></div></div>`;
   }
@@ -530,14 +546,15 @@ label.f textarea{border-radius:10px;border:1px solid var(--line);background:var(
   let done; P.ready = new Promise(r => done = r);
   P.start = async () => {
     await loadSession();
-    if (!slug) { accountButton(); await landing(); return false; }
+    if (!slug) { accountButton(); P.booted = true; await landing(); return false; }
     const { data: L } = await sb.from('leagues').select('id,slug,name,status').eq('slug', slug).maybeSingle();
-    if (!L) { accountButton(); notFound(); return false; }
+    if (!L) { accountButton(); P.booted = true; notFound(); return false; }
     P.league = L;
     if (uid()) { const { data: r } = await sb.rpc('my_roles', { p_league: L.id }); P.roles = r || []; }
     window.__roles = P.roles;
     window.claude = services(L);
     accountButton();
+    P.booted = true;
     done();
     return true;
   };
