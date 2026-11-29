@@ -34,6 +34,13 @@ create table if not exists public.docs (
 );
 create index if not exists docs_league_col on public.docs (league_id, col);
 
+-- ============ Acceso de la API (las reglas RLS de abajo deciden qué filas ve y cambia cada quien) ============
+grant usage on schema public to anon, authenticated;
+grant select on public.leagues, public.docs to anon, authenticated;
+grant update on public.leagues to authenticated;
+grant insert, update, delete on public.docs to authenticated;
+grant select, delete on public.members to authenticated;
+
 -- ============ Funciones de permisos ============
 create or replace function public.is_admin(l uuid) returns boolean
 language sql stable security definer set search_path = public as $$
