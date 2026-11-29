@@ -275,7 +275,7 @@ label.f textarea{border-radius:10px;border:1px solid var(--line);background:var(
   }
   function close() { const sh = $('#sheet'); if (sh) sh.hidden = true; document.body.style.overflow = ''; }
   P.login = function (why) {
-    sheet(`<h2>Entrar a Cachirul</h2><p class="mute" style="margin-top:-6px">${esc(why || 'Te mandamos un código a tu correo. No necesitas contraseña.')}</p>
+    sheet(`<h2>Entrar a Cachirul</h2><p class="mute" style="margin-top:-6px">${esc(why || 'Te mandamos un correo para entrar. No necesitas contraseña.')}</p>
     <form class="fg" id="pl-mail"><label class="f">Correo<input id="pl-email" type="email" required autocomplete="email" inputmode="email" placeholder="tucorreo@ejemplo.com"></label><button class="btn pri">Enviarme el código</button></form>
     ${CFG.google ? '<div style="text-align:center;margin:12px 0" class="small mute">o</div><button class="btn" id="pl-google" style="width:100%">Continuar con Google</button>' : ''}
     <p class="small mute" style="margin-top:14px">Al entrar aceptas los términos y el aviso de privacidad de Cachirul.</p>`);
@@ -285,7 +285,7 @@ label.f textarea{border-radius:10px;border:1px solid var(--line);background:var(
       b.disabled = true; b.textContent = 'Enviando…';
       const { error } = await sb.auth.signInWithOtp({ email: em, options: { shouldCreateUser: true, emailRedirectTo: location.href } });
       if (error) { b.disabled = false; b.textContent = 'Enviarme el código'; return toast(/rate|seconds/i.test(error.message) ? 'Espera un minuto antes de pedir otro código' : 'No se pudo enviar el código. Revisa el correo.'); }
-      sheet(`<h2>Revisa tu correo</h2><p class="mute" style="margin-top:-6px">Mandamos un código de 6 dígitos a <b>${esc(em)}</b>. Si no llega en un minuto, revisa spam.</p>
+      sheet(`<h2>Revisa tu correo</h2><p class="mute" style="margin-top:-6px">Mandamos un correo a <b>${esc(em)}</b>. Ábrelo <b>en este mismo celular o computadora</b> y toca el enlace para entrar. Si el correo trae un código, escríbelo aquí. Si no llega en un minuto, revisa spam.</p>
       <form class="fg" id="pl-code"><label class="f">Código<input id="pl-otp" inputmode="numeric" autocomplete="one-time-code" maxlength="8" required style="letter-spacing:.3em;font-size:22px;text-align:center"></label><button class="btn pri">Entrar</button></form>
       <button class="btn" id="pl-back" style="margin-top:8px">Usar otro correo</button>`);
       $('#pl-back').onclick = () => P.login(why);
