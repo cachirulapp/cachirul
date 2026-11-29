@@ -287,8 +287,11 @@ label.f textarea{border-radius:10px;border:1px solid var(--line);background:var(
       b.disabled = true; b.textContent = 'Enviando…';
       const { error } = await sb.auth.signInWithOtp({ email: em, options: { shouldCreateUser: true, emailRedirectTo: location.origin + location.pathname } });
       if (error) { b.disabled = false; b.textContent = 'Enviarme el código'; return toast(/rate|seconds/i.test(error.message) ? 'Espera un minuto antes de pedir otro código' : 'No se pudo enviar el código. Revisa el correo.'); }
-      sheet(`<h2>Revisa tu correo</h2><p class="mute" style="margin-top:-6px">Mandamos un correo a <b>${esc(em)}</b>. Abre el correo y toca el enlace: entrarás en el navegador donde se abra. Si el correo trae un código, escríbelo aquí. Si no llega en un minuto, revisa spam.</p>
-      <form class="fg" id="pl-code"><label class="f">Código<input id="pl-otp" inputmode="numeric" autocomplete="one-time-code" maxlength="8" required style="letter-spacing:.3em;font-size:22px;text-align:center"></label><button class="btn pri">Entrar</button></form>
+      sheet(`<h2>Revisa tu correo</h2><p class="mute" style="margin-top:-6px">Mandamos un correo a <b>${esc(em)}</b>.</p>
+      <ol class="small" style="padding-left:18px;margin:8px 0 12px;line-height:1.6"><li>Ábrelo y toca el botón <b>Sign in</b> (o <b>Entrar</b>).</li><li>Se abrirá Cachirul ya con tu sesión iniciada.</li></ol>
+      <p class="small mute">Si no llega en un minuto, revisa spam. Esta ventana se actualiza sola cuando entras en este mismo navegador.</p>
+      <details class="more"><summary>Mi correo trae un código de 6 dígitos</summary>
+      <form class="fg" id="pl-code"><label class="f">Código<input id="pl-otp" inputmode="numeric" autocomplete="one-time-code" maxlength="8" required style="letter-spacing:.3em;font-size:22px;text-align:center"></label><button class="btn pri">Entrar</button></form></details>
       <button class="btn" id="pl-back" style="margin-top:8px">Usar otro correo</button>`);
       $('#pl-back').onclick = () => P.login(why);
       $('#pl-code').onsubmit = async ev => {
