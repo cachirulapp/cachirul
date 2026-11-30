@@ -39,3 +39,9 @@ ACT.rmmem = d => ask(`Se quitará el acceso de ${ROLE[d.r] || d.r} a esta person
 ACT.addadm = () => openSheet('addadm');
 SH.addadm = () => `<h2>Agregar administrador</h2><p class="mute" style="margin-top:-6px">La persona debe haber entrado una vez a Cachirul con su correo.</p><form class="fg" data-form="addadm"><label class="f">Correo<input id="aa-email" name="email" type="email" required></label><button class="btn pri">Agregar</button></form>`;
 FORM.addadm = async v => { try { await PUB.addAdmin(v.email); MEM = null; closeSheet(); toast('Administrador agregado'); } catch (e) { toast(e.message); } };
+/* paso extra en la guía del administrador: código de árbitros */
+function guideExtra() {
+  if (!S.admin || !PUB || !PUB.league) return [];
+  loadAccess();
+  return [{ done: !!(CODES && CODES.ref), t: 'Genera el código de árbitros', h: 'Un solo código para todos tus árbitros. Lo copias en Ajustes › Acceso a la liga y se lo mandas por WhatsApp.', b: '<button class="btn pri" data-act="refcode">Generar código</button>' }];
+}

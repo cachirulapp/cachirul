@@ -333,7 +333,7 @@ function vAdmin(D) {
   const nOpen = S.claims.filter(c => c.status === 'abierto').length;
   const tabs = [['equipos', 'Equipos'], ['pagos', 'Pagos'], ['calendario', 'Calendario'], ['reclamos', 'Reclamos' + (nOpen ? '<span class="cnt">' + nOpen + '</span>' : '')], ['ajustes', 'Ajustes']];
   const late = sorted().filter(m => m.status !== 'fin' && m.date < today());
-  return (late.length ? `<div class="banner"><b>${late.length} ${late.length === 1 ? 'partido de fecha pasada sigue' : 'partidos de fechas pasadas siguen'} sin finalizar.</b> No cuentan para la tabla ni para las suspensiones.<div class="list" style="margin-top:8px">${late.slice(0, 6).map(m => mrow(m).replace('data-act="match"', 'data-act="editmatch"')).join('')}</div></div>` : '') + `<div class="seg">${tabs.map(([k, l]) => `<button data-act="atab" data-t="${k}" aria-pressed="${S.atab === k}">${l}</button>`).join('')}</div>` + ({ equipos: aEquipos, pagos: aPagos, calendario: aCal, reclamos: aReclamos, ajustes: aAjustes })[S.atab](D);
+  return (late.length ? `<div class="banner"><b>${late.length} ${late.length === 1 ? 'partido de fecha pasada sigue' : 'partidos de fechas pasadas siguen'} sin finalizar.</b> No cuentan para la tabla ni para las suspensiones.<div class="list" style="margin-top:8px">${late.slice(0, 6).map(m => mrow(m).replace('data-act="match"', 'data-act="editmatch"')).join('')}</div></div>` : '') + guide() + `<div class="seg">${tabs.map(([k, l]) => `<button data-act="atab" data-t="${k}" aria-pressed="${S.atab === k}">${l}</button>`).join('')}</div>` + ({ equipos: aEquipos, pagos: aPagos, calendario: aCal, reclamos: aReclamos, ajustes: aAjustes })[S.atab](D);
 }
 function aEquipos() {
   const bal = C.balances(S.teams, S.payments, S.matches, cfg());
@@ -407,6 +407,45 @@ function aAjustes() {
   ${refNames().length ? refNames().map(n => { const r = S.refs.find(x => x.name === n), cnt = S.matches.filter(m => m.status === 'fin' && m.ref === n).length; return `<div class="bal" style="grid-template-columns:minmax(0,1fr) auto auto"><div><div style="font-weight:600">${esc(n)}</div><div class="small mute">${cnt} ${cnt === 1 ? 'partido pitado' : 'partidos pitados'}${r && r.ext ? ' · agregado en cancha' : ''}</div></div><span></span><button class="del" data-act="rmref" data-id="${esc(r.id)}" aria-label="Quitar árbitro">×</button></div>`; }).join('') : '<p class="mute">Aún no hay árbitros registrados.</p>'}
   <form class="row" data-form="refadd" style="align-items:end;margin-top:10px"><label class="f sp">Nuevo árbitro<input id="r-add" name="name" maxlength="40" placeholder="Nombre y apellido" required></label><button class="btn pri">Agregar</button></form>
   <p class="small mute">Puntos: 3 por victoria, 1 por empate. Las suspensiones se calculan solas con las tarjetas de la cédula. La forma de captura define qué ve el árbitro: un solo camino.</p>`;
+}
+
+/* guía "Siguiente paso" del administrador */
+function guide() {
+  const c = cfg(), dn = multi() ? ' · ' + esc(divName(S.div)) : '';
+  const divT = S.allTeams.filter(t => divOf(t) === S.div);
+  const pT = divT.filter(t => t.st === 'pend').length, pP = divT.reduce((s, t) => s + pendCount(t), 0), pend = pT + pP;
+  const pendTxt = [pT && `${pT} ${pT === 1 ? 'equipo' : 'equipos'}`, pP && `${pP} ${pP === 1 ? 'jugador' : 'jugadores'}`].filter(Boolean).join(' y ') + ' por validar';
+  const R = S.matches.filter(m => m.phase === 'R'), PO = S.matches.filter(m => m.phase !== 'R');
+  const btn = (l, act, t) => `<button class="btn pri" data-act="${act}"${t ? ` data-t="${t}"` : ''}>${l}</button>`;
+  const steps = [
+    { done: !!deadline(), t: 'Define la fecha de cierre de registro', h: 'En Ajustes revisa también canchas, horarios, cuotas y tarjetas de esta división.', b: btn('Ir a Ajustes', 'atab', 'ajustes') },
+    ...(typeof guideExtra === 'function' ? guideExtra() : []),
+    { done: divT.length >= 2, t: 'Inscribe a los equipos', h: 'Al inscribir cada equipo, copia su código y mándaselo al dueño por WhatsApp para que suba a sus jugadores.', b: btn('+ Inscribir equipo', 'newteam') },
+    { done: S.teams.length >= 2 && !pend, t: 'Valida equipos y jugadores', h: pend ? `Hay ${pendTxt}. Revisa foto y número de cada jugador.` : 'Cuando los dueños suban jugadores, aparecerán aquí por validar.', b: btn('Revisar', 'atab', 'equipos') },
+    { done: R.length > 0, t: 'Genera el calendario', h: 'Hazlo después del cierre de registro: todas las jornadas con fecha, hora y cancha.', b: btn('Ir a Calendario', 'atab', 'calendario') }
+  ];
+  if (steps.some(s => !s.done) && !R.length) {
+    const ok = steps.filter(s => s.done).length, next = steps.findIndex(s => !s.done);
+    return `<div class="card guide"><div class="row"><b class="sp">Arranque del torneo${dn}</b><span class="small mute">${ok} de ${steps.length} listos</span></div><div class="bar"><i style="width:${(ok / steps.length * 100).toFixed(0)}%"></i></div>
+    <ol class="gsteps">${steps.map((s, i) => `<li class="${s.done ? 'done' : i === next ? 'now' : ''}"><span class="gk">${s.done ? '✓' : i + 1}</span><div><div>${s.t}</div>${i === next ? `<p class="small mute">${s.h}</p>${s.b}` : ''}</div></li>`).join('')}</ol></div>`;
+  }
+  /* torneo en marcha: solo lo que falta esta semana */
+  const t0 = today(), d7 = new Date(); d7.setDate(d7.getDate() + 7);
+  const wk = d7.getFullYear() + '-' + pad(d7.getMonth() + 1) + '-' + pad(d7.getDate());
+  const noRef = S.matches.filter(m => m.status !== 'fin' && m.date >= t0 && m.date <= wk && !m.ref).length;
+  const claims = S.claims.filter(x => x.status === 'abierto').length;
+  const debt = S.matches.some(m => m.status === 'fin') ? C.balances(S.teams, S.payments, S.matches, c).filter(b => b.bal > 0).length : 0;
+  const nx = PO.length ? C.nextPhase(S.matches, c) : null;
+  const items = [
+    claims && [`${claims} ${claims === 1 ? 'reclamo por resolver' : 'reclamos por resolver'}`, btn('Resolver', 'atab', 'reclamos')],
+    pend && [pendTxt, btn('Revisar', 'atab', 'equipos')],
+    noRef && [`${noRef} ${noRef === 1 ? 'partido' : 'partidos'} de esta semana sin árbitro`, btn('Asignar', 'atab', 'calendario')],
+    debt && [`${debt} ${debt === 1 ? 'equipo debe' : 'equipos deben'} inscripción o arbitraje`, btn('Ver pagos', 'atab', 'pagos')],
+    R.length && !PO.length && R.every(m => m.status === 'fin') && ['Terminó la fase regular: genera la liguilla', btn('Ir a Calendario', 'atab', 'calendario')],
+    nx && nx.matches && [`Lista la siguiente ronda: ${PH[nx.matches[0].phase].toLowerCase()}`, btn('Generar', 'atab', 'calendario')],
+    nx && nx.done && nx.champion && [`Campeón: ${esc(tname(nx.champion))}. Exporta tus archivos del torneo`, btn('Exportar', 'atab', 'ajustes')]
+  ].filter(Boolean);
+  return items.length ? `<div class="card guide"><b>Pendientes${dn}</b><div class="gitems">${items.map(([t, b]) => `<div class="row"><span class="sp">${t}</span>${b.replace('btn pri', 'btn')}</div>`).join('')}</div></div>` : '';
 }
 
 function vSetup() {

@@ -147,6 +147,16 @@ details.more summary{min-height:44px;display:flex;align-items:center;font-weight
 .kpi{background:var(--sf);border-radius:14px;padding:12px}
 .kpi b{display:block;font:700 28px/1.05 'Barlow Condensed',sans-serif;white-space:nowrap}
 .kpi span{font-size:14px;color:var(--mute)}
+.guide{margin-bottom:12px;border:1.5px solid color-mix(in srgb,var(--acc) 45%,transparent)}
+.gsteps{list-style:none;margin:10px 0 0;padding:0;display:grid;gap:8px}
+.gsteps li{display:grid;grid-template-columns:26px minmax(0,1fr);gap:8px;align-items:start;color:var(--mute)}
+.gsteps li.now{color:inherit;font-weight:600}
+.gsteps li.now p{font-weight:400;margin:4px 0 8px}
+.gsteps li.done>div>div{text-decoration:line-through}
+.gk{width:24px;height:24px;border-radius:12px;display:grid;place-items:center;font-size:13px;font-weight:700;background:var(--sf2)}
+.gsteps li.done .gk{background:color-mix(in srgb,var(--acc) 18%,transparent);color:var(--acc)}
+.gsteps li.now .gk{background:var(--acc);color:var(--accInk)}
+.gitems{display:grid;gap:8px;margin-top:8px}
 .bar{height:8px;border-radius:4px;background:var(--sf2);overflow:hidden;margin-top:6px}
 .bar i{display:block;height:100%;background:var(--acc)}
 .bal{display:grid;grid-template-columns:30px minmax(0,1fr) auto;gap:10px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)}
