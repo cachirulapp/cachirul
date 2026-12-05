@@ -9,7 +9,7 @@ const Core = (() => {
   let ctr = 0;
   const uid = p => (p || 'x') + Date.now().toString(36) + (ctr++).toString(36) + Math.random().toString(36).slice(2, 6);
 
-  const DEF = { name: 'Mi liga', season: 'Torneo', startDate: '2026-12-06', slots: ['09:00', '10:15', '11:30'], fields: ['Cancha 1'], vueltas: 1, fee: 3000, refFee: 300, yellowLimit: 3, redGames: 1, playoffTeams: 4, ptsWin: 3, ptsDraw: 1, captura: 'digital', duracion: 50, modo: 'fijo', jornadas: 11, publica: 4, cierreJ: 0, minLiguilla: 3, maxJug: 20 };
+  const DEF = { name: 'Mi liga', season: 'Torneo', startDate: '2026-12-06', slots: ['09:00', '10:15', '11:30'], fields: ['Cancha 1'], vueltas: 1, fee: 3000, refFee: 300, yellowLimit: 3, redGames: 1, playoffTeams: 4, ptsWin: 3, ptsDraw: 1, captura: 'digital', duracion: 50, modo: 'fijo', jornadas: 11, publica: 4, cierreJ: 0, minLiguilla: 3, maxJug: 20, minJug: 7, maxProrroga: 2 };
   const cfgOf = c => Object.assign({}, DEF, c || {});
 
   /* circle method; null = descansa */

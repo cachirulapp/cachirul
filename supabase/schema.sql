@@ -119,7 +119,7 @@ create policy docs_delete on public.docs for delete using (
 );
 
 -- registro de jugadores cerrado: ya se jugó la jornada de cierre de su división y el equipo jugó antes del cierre;
--- un equipo que llegó después puede registrar hasta antes de su tercer partido
+-- un equipo que llegó después puede registrar hasta antes de su tercer partido; la liga puede dar prórroga
 create or replace function public.roster_locked(l uuid, tid text, d text) returns boolean
 language sql stable security definer set search_path = public as $$
   with c as (select body from public.docs where league_id = l and col = 'config' and id = 'league'),
@@ -137,7 +137,9 @@ language sql stable security definer set search_path = public as $$
       and coalesce(m.body ->> 'div', x.d0, '') = coalesce(d, x.d0, '')
       and m.body ->> 'phase' = 'R' and coalesce(m.body ->> 'status', 'prog') <> 'prog'
       and (m.body ->> 'round') ~ '^\d+$' and (m.body ->> 'round')::int >= x.cj)
-    and (exists (select 1 from mine, x where mine.r < x.cj) or (select count(*) from mine) >= 2);
+    and not coalesce((select (t.body -> 'prorroga' ->> 'upto')::int > (select count(*) from mine) from public.docs t
+      where t.league_id = l and t.col = 'teams' and t.id = tid and (t.body -> 'prorroga' ->> 'upto') ~ '^\d+$'), false)
+    and (exists (select 1 from mine, x where mine.r <= x.cj) or (select count(*) from mine) >= 3);
 $$;
 
 -- ============ Candado de validación ============
@@ -161,8 +163,9 @@ begin
     if (new.body -> 'owners') is distinct from (old.body -> 'owners') then
       raise exception 'Los dueños se vinculan con el código del equipo';
     end if;
-    if (new.body -> 'fee') is distinct from (old.body -> 'fee') or (new.body ->> 'div') is distinct from (old.body ->> 'div') then
-      raise exception 'Solo la liga puede cambiar la cuota o la división del equipo';
+    if (new.body -> 'fee') is distinct from (old.body -> 'fee') or (new.body ->> 'div') is distinct from (old.body ->> 'div')
+       or (new.body -> 'prorroga') is distinct from (old.body -> 'prorroga') or (new.body -> 'prorrogas') is distinct from (old.body -> 'prorrogas') then
+      raise exception 'Solo la liga puede cambiar la cuota, la división o las prórrogas del equipo';
     end if;
     if public.roster_locked(new.league_id, new.id, new.body ->> 'div') and exists (
       select 1 from jsonb_array_elements(coalesce(new.body -> 'players', '[]')) x
