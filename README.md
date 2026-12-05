@@ -17,3 +17,12 @@ App para ligas de fútbol amateur: calendario, tabla en vivo, cédula digital o 
 
 ## Variables en Vercel (solo para la lectura de fotos)
 `ANTHROPIC_API_KEY`, `SUPABASE_URL`, `SUPABASE_ANON_KEY` y, en `public/config.js`, `photos: true`.
+
+## Variables en Vercel (rol semanal automático y correos)
+`SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `RESEND_API_KEY` y `CRON_SECRET` (cualquier texto largo al azar).
+Opcionales: `MAIL_FROM` (por defecto `Cachirul <hola@cachirul.com.mx>`) y `SITE_URL` (por defecto `https://cachirul.vercel.app`).
+La tarea diaria (`vercel.json` › `crons`) corre a las 20:00 de Ciudad de México y publica el rol de cada división con rol abierto el día que toca.
+Sin estas variables la app sigue funcionando: el administrador publica el rol al abrir la app y no se mandan correos.
+
+## Base de datos
+Después de cada cambio en `supabase/schema.sql`, vuelve a correrlo completo en Supabase › SQL Editor (es seguro repetirlo).

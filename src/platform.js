@@ -98,7 +98,7 @@
   /* ---------- datos: documentos de la liga en tiempo real ---------- */
   function makeDb(L) {
     const cache = {}, subs = {}, loaded = {};
-    const PRIV = ['code', 'phone'];
+    const PRIV = ['code', 'phone', 'email', 'dobs'];
     const emit = col => {
       const merged = col === 'teams' || col === 'teampriv';
       if (merged) { (subs.teams || []).forEach(f => f()); return; }
@@ -152,7 +152,7 @@
               await upsert('teams', id, body);
               if (Object.keys(pv).length) {
                 const old = (cache.teampriv || {})[id] || {};
-                if (PRIV.some(k => pv[k] !== old[k])) await upsert('teampriv', id, Object.assign({}, old, pv)).catch(() => {});
+                if (PRIV.some(k => JSON.stringify(pv[k]) !== JSON.stringify(old[k]))) await upsert('teampriv', id, Object.assign({}, old, pv)).catch(() => {});
               }
               emit('teams'); return;
             }

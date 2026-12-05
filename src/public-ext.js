@@ -45,3 +45,8 @@ function guideExtra() {
   loadAccess();
   return [{ done: !!(CODES && CODES.ref), t: 'Genera el código de árbitros', h: 'Un solo código para todos tus árbitros. Lo copias en Ajustes › Acceso a la liga y se lo mandas por WhatsApp.', b: '<button class="btn pri" data-act="refcode">Generar código</button>' }];
 }
+/* correos: inscripción, pago confirmado y rol publicado desde la app */
+function pubNotify(ev, data) {
+  if (!PUB || !PUB.league || !PUB.session) return;
+  setTimeout(() => fetch('/api/notify', { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + PUB.session.access_token }, body: JSON.stringify({ league: PUB.league.id, ev, data }) }).catch(() => {}), 2500);
+}

@@ -147,6 +147,22 @@ details.more summary{min-height:44px;display:flex;align-items:center;font-weight
 .kpi{background:var(--sf);border-radius:14px;padding:12px}
 .kpi b{display:block;font:700 28px/1.05 'Barlow Condensed',sans-serif;white-space:nowrap}
 .kpi span{font-size:14px;color:var(--mute)}
+.info{margin-bottom:12px}
+.info summary{cursor:pointer;list-style:none;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.info summary::-webkit-details-marker{display:none}
+.info summary::after{content:'▾';margin-left:auto;color:var(--mute)}
+.info[open] summary::after{content:'▴'}
+.facts{display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 12px;margin:12px 0}
+.facts dt{color:var(--mute);font-size:14px}
+.facts dd{margin:0;font-size:15px;white-space:pre-line}
+.facts a{color:var(--acc);font-weight:600}
+.divpick{border:0;padding:0;margin:0;display:grid;gap:8px}
+.divpick legend{font-weight:600;margin-bottom:6px}
+.divpick .chk{align-items:flex-start;background:var(--sf);border-radius:12px;padding:10px 12px}
+.steps{padding-left:20px;display:grid;gap:8px;margin:12px 0 16px}
+button.cred{border:0;color:inherit;font:inherit;cursor:pointer}
+.cred.on{outline:2px solid var(--acc)}
+.cred small.ok{color:var(--acc)}
 .guide{margin-bottom:12px;border:1.5px solid color-mix(in srgb,var(--acc) 45%,transparent)}
 .gsteps{list-style:none;margin:10px 0 0;padding:0;display:grid;gap:8px}
 .gsteps li{display:grid;grid-template-columns:26px minmax(0,1fr);gap:8px;align-items:start;color:var(--mute)}

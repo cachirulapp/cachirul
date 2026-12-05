@@ -20,7 +20,7 @@ rep("""${S.write ? `<button class="btn ${m.status === 'fin' && CAP.dl ? '' : 'pr
 # mensajes de error de la base de datos
 rep("  else toast('No se pudo guardar. Revisa tu conexión');", "  else if (code === 'denied') toast('No tienes permiso para guardar ese cambio');\n  else if (e && e.message && !/fetch|network|Failed/i.test(e.message)) toast(e.message);\n  else toast('No se pudo guardar. Revisa tu conexión');")
 # aficionados sin cuenta: invitación a entrar
-rep("  if (S.owner || !S.write || closed() && !S.allTeams.length) return '';", "  if (!S.write && PUB) return loginCard();\n  if (S.owner || !S.write || closed() && !S.allTeams.length) return '';")
+rep("  if (S.owner || !S.write) return '';\n  const can = regDivs().length;", "  if (!S.write && PUB) return loginCard();\n  if (S.owner || !S.write) return '';\n  const can = regDivs().length;")
 # acceso de árbitros y administradores en Ajustes
 rep("  ${CAP.dl ? `<h2>Exportar a Excel</h2>", "  ${accessCard()}\n  ${CAP.dl ? `<h2>Exportar a Excel</h2>")
 # nombre de la liga mientras no hay configuración
@@ -39,3 +39,5 @@ html = html.replace('/*CORE*/', src('core.js')).replace('/*APP*/', app)
 html = html.replace('</body>', '<script>if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});</script>\n</body>', 1)
 (R / 'public' / 'index.html').write_text(html)
 print('public/index.html', len(html), 'bytes')
+# núcleo compartido con las funciones del servidor (rol semanal y correos)
+(R / 'api' / '_core.js').write_text('// Generado por build.py desde src/core.js: no editar.\n' + src('core.js') + '\nexport default Core;\n')

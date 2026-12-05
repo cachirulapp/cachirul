@@ -9,7 +9,7 @@ const Core = (() => {
   let ctr = 0;
   const uid = p => (p || 'x') + Date.now().toString(36) + (ctr++).toString(36) + Math.random().toString(36).slice(2, 6);
 
-  const DEF = { name: 'Mi liga', season: 'Torneo', startDate: '2026-12-06', slots: ['09:00', '10:15', '11:30'], fields: ['Cancha 1'], vueltas: 1, fee: 3000, refFee: 300, yellowLimit: 3, redGames: 1, playoffTeams: 4, ptsWin: 3, ptsDraw: 1, captura: 'digital', duracion: 50 };
+  const DEF = { name: 'Mi liga', season: 'Torneo', startDate: '2026-12-06', slots: ['09:00', '10:15', '11:30'], fields: ['Cancha 1'], vueltas: 1, fee: 3000, refFee: 300, yellowLimit: 3, redGames: 1, playoffTeams: 4, ptsWin: 3, ptsDraw: 1, captura: 'digital', duracion: 50, modo: 'fijo', jornadas: 11, publica: 4, cierreJ: 0, minLiguilla: 3, maxJug: 20 };
   const cfgOf = c => Object.assign({}, DEF, c || {});
 
   /* circle method; null = descansa */
@@ -56,6 +56,79 @@ const Core = (() => {
         out.push({ id: uid('m'), phase: 'R', round: r + 1, home: h, away: a, date, time: s.time, field: s.field, status: 'prog', events: [], ref: '' });
       });
     });
+    return out;
+  }
+
+  /* ---------- rol semanal abierto: una jornada a la vez ---------- */
+  const roundDate = (cfg, r) => addDays(cfgOf(cfg).startDate, (r - 1) * 7);
+  const publishDate = (cfg, r) => addDays(roundDate(cfg, r), -Math.max(0, Number(cfgOf(cfg).publica) || 0));
+  /* estado del rol: jornadas publicadas, siguiente y su fecha de publicación */
+  function openState(matches, cfg) {
+    cfg = cfgOf(cfg);
+    const R = matches.filter(m => m.phase === 'R'), N = Math.max(1, Number(cfg.jornadas) || 1);
+    const last = R.reduce((x, m) => Math.max(x, Number(m.round) || 0), 0), next = last + 1;
+    return { last, next: next <= N ? next : null, total: N, pubDate: next <= N ? publishDate(cfg, next) : null, playDate: next <= N ? roundDate(cfg, next) : null };
+  }
+  /* cuota proporcional a las jornadas que aún puede jugar */
+  function lateFee(matches, cfg) {
+    cfg = cfgOf(cfg); const st = openState(matches, cfg), N = st.total, left = Math.max(0, N - st.last);
+    if (cfg.modo !== 'abierto' || !st.last) return Number(cfg.fee) || 0;
+    return Math.round((Number(cfg.fee) || 0) * left / N / 10) * 10;
+  }
+  function freeSlots(date, cfg, busy) {
+    const out = [];
+    (cfg.slots.length ? cfg.slots : ['09:00']).forEach(time => (cfg.fields.length ? cfg.fields : ['Cancha 1']).forEach(field => { if (!busy || !busy.has(date + '|' + time + '|' + field)) out.push({ time, field }); }));
+    return out;
+  }
+  /* arma la jornada r: primero rivales que no se han enfrentado; descansa quien lleva más partidos;
+     con horarios libres, partidos extra para los que van atrás (máximo 2 por jornada) */
+  function buildRound(teams, matches, cfg, r, busy) {
+    cfg = cfgOf(cfg);
+    const R = matches.filter(m => m.phase === 'R' && m.status !== 'cancel'), ids = teams.map(t => t.id);
+    const played = {}, home = {}, lastBye = {}, met = {};
+    ids.forEach(id => { played[id] = 0; home[id] = 0; lastBye[id] = 0; });
+    const key = (a, b) => a < b ? a + '|' + b : b + '|' + a;
+    R.forEach(m => { if (played[m.home] !== undefined) { played[m.home]++; home[m.home]++; } if (played[m.away] !== undefined) played[m.away]++; met[key(m.home, m.away)] = (met[key(m.home, m.away)] || 0) + 1; });
+    const rounds = [...new Set(R.map(m => m.round))];
+    rounds.forEach(n => ids.forEach(id => { if (!R.some(m => m.round === n && (m.home === id || m.away === id))) lastBye[id] = Math.max(lastBye[id], n); }));
+    const date = roundDate(cfg, r), slots = freeSlots(date, cfg, busy), out = [], cnt = {};
+    let pool = ids.slice().sort((a, b) => played[a] - played[b] || a.localeCompare(b));
+    let bye = null;
+    if (pool.length % 2) {
+      bye = pool.slice().sort((a, b) => played[b] - played[a] || lastBye[a] - lastBye[b] || b.localeCompare(a))[0];
+      pool = pool.filter(x => x !== bye);
+    }
+    const busyT = id => out.filter(m => m.home === id || m.away === id).map(m => m.time);
+    const mk = (a, b) => {
+      const avoid = busyT(a).concat(busyT(b)), si = slots.findIndex(x => !avoid.includes(x.time));
+      const s = si >= 0 ? slots.splice(si, 1)[0] : { time: '', field: '' };
+      const [h, w] = home[a] <= home[b] ? [a, b] : [b, a]; home[h]++;
+      cnt[a] = (cnt[a] || 0) + 1; cnt[b] = (cnt[b] || 0) + 1; played[a]++; played[b]++; met[key(a, b)] = (met[key(a, b)] || 0) + 1;
+      out.push({ id: uid('m'), phase: 'R', round: r, home: h, away: w, date, time: s.time, field: s.field, status: 'prog', events: [], ref: '' });
+    };
+    /* emparejamiento: varias pasadas y se queda con la de menos repeticiones */
+    const cost = (a, b) => (met[key(a, b)] || 0) * 100 + Math.abs(played[a] - played[b]);
+    let best = null, bestC = Infinity;
+    for (let tr = 0; tr < 300 && bestC > 0; tr++) {
+      const rest = tr ? pool.slice().sort(() => Math.random() - 0.5) : pool.slice(), pairs = []; let c = 0;
+      while (rest.length > 1) {
+        const a = rest.shift(); let bi = 0;
+        rest.forEach((b, i) => { if (cost(a, b) < cost(a, rest[bi])) bi = i; });
+        const b = rest.splice(bi, 1)[0]; c += cost(a, b) * 10 + (met[key(a, b)] ? 1000 : 0); pairs.push([a, b]);
+      }
+      c = pairs.reduce((x, [a, b]) => x + cost(a, b), 0);
+      if (c < bestC) { bestC = c; best = pairs; }
+    }
+    (best || []).forEach(([a, b]) => mk(a, b));
+    /* partidos extra en horarios que sobran para quien va 2 o más partidos atrás */
+    for (let guard = 0; guard < 20 && slots.length; guard++) {
+      const maxP = Math.max(0, ...ids.map(id => played[id]));
+      const a = ids.filter(id => id !== bye && (cnt[id] || 0) < 2 && maxP - played[id] >= 2).sort((x, y) => played[x] - played[y])[0];
+      if (!a) break;
+      const b = ids.filter(id => id !== a && (cnt[id] || 0) < 2 && !met[key(a, id)]).sort((x, y) => played[x] - played[y])[0];
+      if (!b || !slots.some(x => !busyT(a).concat(busyT(b)).includes(x.time))) break;
+      mk(a, b); out[out.length - 1].extra = true;
+    }
     return out;
   }
   function extraSlot(slots, i) {
@@ -207,10 +280,11 @@ const Core = (() => {
     cfg = cfgOf(cfg);
     return teams.map(t => {
       const played = matches.filter(m => m.status === 'fin' && (m.home === t.id || m.away === t.id)).length;
-      const due = Number(cfg.fee) + Number(cfg.refFee) * played;
+      const fee = t.fee !== undefined && t.fee !== '' ? Number(t.fee) : Number(cfg.fee);
+      const due = fee + Number(cfg.refFee) * played;
       const paid = payments.filter(p => p.team === t.id).reduce((s, p) => s + Number(p.amount || 0), 0);
       const insc = payments.filter(p => p.team === t.id && p.concept === 'Inscripción').reduce((s, p) => s + Number(p.amount || 0), 0);
-      return { team: t.id, name: t.name, played, due, paid, bal: due - paid, inscOk: insc >= Number(cfg.fee) };
+      return { team: t.id, name: t.name, played, due, paid, bal: due - paid, inscOk: insc >= fee };
     });
   }
 
@@ -296,6 +370,6 @@ const Core = (() => {
     return { cfg, teams: teams.concat(teams2), matches: matches.concat(m2), payments, refs };
   }
 
-  return { atRisk, awards, h2h, DEF, cfgOf, uid, addDays, diffDays, parse, toYmd, roundRobin, buildSchedule, score, byWhen, winner, standings, sanctions, suspendedIn, playerStats, seedPlayoffs, nextPhase, balances, sample };
+  return { roundDate, publishDate, openState, lateFee, buildRound, atRisk, awards, h2h, DEF, cfgOf, uid, addDays, diffDays, parse, toYmd, roundRobin, buildSchedule, score, byWhen, winner, standings, sanctions, suspendedIn, playerStats, seedPlayoffs, nextPhase, balances, sample };
 })();
 if (typeof module !== 'undefined') module.exports = Core;

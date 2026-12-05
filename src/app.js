@@ -24,7 +24,7 @@ const pname = (tid, pid) => { const p = player(tid, pid); return p ? p.name : 'J
 const initials = n => String(n || '?').split(/\s+/).filter(w => w.length > 2 || /^[A-ZÁÉÍÓÚ]/.test(w)).slice(0, 2).map(w => w[0]).join('').toUpperCase() || '?';
 const crest = (id, cls) => { const t = team(id); return `<span class="crest ${cls || ''}" style="background:${okColor(t && t.color)}" aria-hidden="true">${esc(initials(t && t.name))}</span>`; };
 /* divisiones: cada una con sus equipos, calendario, tabla y reglas; lo que no tenga división cae en la primera */
-const RULES = ['startDate', 'slots', 'fields', 'vueltas', 'fee', 'refFee', 'yellowLimit', 'redGames', 'playoffTeams', 'duracion'];
+const RULES = ['startDate', 'slots', 'fields', 'vueltas', 'fee', 'refFee', 'yellowLimit', 'redGames', 'playoffTeams', 'duracion', 'modo', 'jornadas', 'publica', 'cierreJ', 'minLiguilla', 'maxJug'];
 const divList = () => (S.cfg && Array.isArray(S.cfg.divs) && S.cfg.divs.length) ? S.cfg.divs : [{ id: 'd1', name: 'General' }];
 const multi = () => divList().length > 1;
 const divOf = x => (x && x.div) || divList()[0].id;
@@ -52,6 +52,10 @@ function scope() {
 }
 function setDiv(id) { if (!divList().some(d => d.id === id) || id === S.div) return; S.div = id; S.round = null; try { localStorage.setItem(LSD, id); } catch (e) {} }
 const busyFor = (keepOwn) => new Set(S.allMatches.filter(m => divOf(m) !== S.div || (keepOwn && keepOwn(m))).map(m => m.date + '|' + m.time + '|' + m.field));
+const openMode = did => cfg(did).modo === 'abierto';
+const ostate = did => C.openState(matchesOf(did || S.div), cfg(did));
+const dayName = c => ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'][C.parse(c.startDate).getUTCDay()];
+const notify = (ev, data) => { try { if (typeof pubNotify === 'function') pubNotify(ev, data); } catch (e) {} };
 const divBar = () => multi() ? `<div class="divbar" role="tablist" aria-label="División">${divList().map(d => `<button class="chip" data-act="div" data-id="${esc(d.id)}" aria-pressed="${d.id === S.div}">${esc(d.name)}</button>`).join('')}</div>` : '';
 
 /* ---------- data layer ---------- */
@@ -130,6 +134,8 @@ function alerts() {
       out.push({ k: 'susp', title: `${pname(fid, s.player)} está suspendido`, sub: `${s.reason} · ${nm.length ? 'no juega ' + (nm[0].phase === 'R' ? 'la jornada ' + nm[0].round : PH[nm[0].phase]) + ' vs ' + tname(riv(nm[0])) : 'cumple en su próximo partido'}` });
     });
   });
+  const mineDivs = new Set(S.favs.map(team).filter(Boolean).map(divOf).concat(myTeams().map(divOf)));
+  S.allTeams.filter(t => mineDivs.has(divOf(t)) && !S.favs.includes(t.id)).forEach(t => (t.players || []).filter(p => p.late && Date.now() - p.late.at < 10 * 864e5).forEach(p => out.push({ k: 'ind', title: `Alta extraordinaria en ${t.name}`, sub: `#${p.num} ${p.name} · ${p.late.reason}` })));
   return out.concat(claimAlerts());
 }
 
@@ -171,7 +177,7 @@ function vTabla(D) {
   const top = Object.entries(D.ps).filter(([, r]) => r.gol).sort((a, b) => b[1].gol - a[1].gol).slice(0, 8);
   const susp = D.sx.filter(s => s.active);
   const po = ms.filter(m => m.phase !== 'R');
-  return `
+  return `${infoCard()}
   <h2>${strip.length ? (live.length ? 'Jugándose ahora' : 'Próxima jornada') : 'Últimos resultados'}</h2>
   ${show.length ? `<div class="strip">${show.map(scoreCard).join('')}</div>` : '<p class="mute">Aún no hay partidos programados.</p>'}
   ${po.length ? `<h2>Liguilla</h2>${bracket(po)}` : ''}
@@ -206,7 +212,7 @@ function bracket(po) {
 function mrow(m) {
   const [h, a] = C.score(m), on = m.status !== 'prog', w = C.winner(m);
   return `<button class="mrow" data-act="match" data-id="${esc(m.id)}">
-  <div class="t">${m.status === 'vivo' ? '<span class="pill live">Vivo</span>' : esc(m.time)}<small>${esc(m.field)}</small></div>
+  <div class="t">${m.status === 'vivo' ? '<span class="pill live">Vivo</span>' : esc(m.time || 'Por definir')}<small>${esc(m.field)}${m.extra ? ' · extra' : ''}</small></div>
   <div><div class="tm ${w === m.home ? 'w' : ''}">${crest(m.home)}<span>${esc(tname(m.home))}</span></div><div class="tm ${w === m.away ? 'w' : ''}">${crest(m.away)}<span>${esc(tname(m.away))}</span></div></div>
   <div class="s">${on ? `<span>${h}</span><span>${a}</span>` : '<span class="small mute" style="font:500 13px Barlow">vs</span>'}</div></button>`;
 }
@@ -224,7 +230,9 @@ function curRound() {
   return rs[rs.length - 1].k;
 }
 function vPartidos() {
-  const rs = roundsList(), cur = curRound();
+  const rs = roundsList(), cur = curRound(), st = openMode() ? ostate() : null;
+  const rolNote = st && st.next ? `<p class="small mute" style="margin:12px 0 0">El rol de la jornada ${st.next} se publica el ${esc(fmtD(st.pubDate))} y se juega el ${esc(fmtD(st.playDate))}.</p>` : '';
+  if (!rs.length && st) return `<h2>Partidos</h2><div class="empty">El rol se publica cada semana.${rolNote}</div>`;
   if (!rs.length) return `<h2>Partidos</h2><div class="empty">Aún no hay calendario.${S.admin ? '<br><br><button class="btn pri" data-act="go" data-v="admin" data-t="calendario">Generar calendario</button>' : ''}</div>`;
   const ms = sorted().filter(m => cur === 'PO' ? m.phase !== 'R' : m.phase === 'R' && 'R' + m.round === cur);
   const days = [...new Set(ms.map(m => m.date))];
@@ -234,7 +242,7 @@ function vPartidos() {
   return `<h2>Partidos</h2><div class="chips" role="tablist">${rs.map(r => `<button class="chip" data-act="round" data-r="${r.k}" aria-pressed="${r.k === cur}">${esc(r.l)}</button>`).join('')}</div>
   ${days.map(d => `<div class="dayh">${esc(fmtD(d))}<span class="small mute">${cur === 'PO' ? '' : 'Jornada ' + rid}</span></div><div class="list">${ms.filter(m => m.date === d).map(mrow).join('')}</div>`).join('')}
   ${S.write && CAP.dl && ms.some(m => m.status !== 'fin') ? `<button class="btn" style="margin-top:14px" data-act="printr" data-r="${cur}">Imprimir cédulas de ${cur === 'PO' ? 'la liguilla' : 'la jornada ' + rid}</button>` : ''}
-  ${rest.length ? `<p class="small mute" style="margin-top:12px">Descansa: ${rest.map(id => esc(tname(id))).join(', ')}</p>` : ''}`;
+  ${rest.length ? `<p class="small mute" style="margin-top:12px">Descansa: ${rest.map(id => esc(tname(id))).join(', ')}</p>` : ''}${rolNote}`;
 }
 
 function vEquipo(D) {
@@ -341,7 +349,7 @@ function aEquipos() {
   const all = S.allTeams.slice().sort((x, y) => (y.st === 'pend') - (x.st === 'pend') || pendCount(y) - pendCount(x) || x.name.localeCompare(y.name));
   return `<div class="row"><h2 class="sp" style="margin:4px 0">Inscripciones</h2><button class="btn pri" data-act="newteam">+ Inscribir equipo</button></div>
   ${pendT.length || pendP ? `<div class="banner"><b>Por validar:</b> ${pendT.length ? `${pendT.length} ${pendT.length === 1 ? 'equipo nuevo' : 'equipos nuevos'}` : ''}${pendT.length && pendP ? ' y ' : ''}${pendP ? `${pendP} ${pendP === 1 ? 'jugador' : 'jugadores'}` : ''}. Toca cada equipo para revisar.</div>` : ''}
-  <p class="small mute">${S.teams.length} equipos inscritos · ${S.teams.reduce((s, t) => s + (t.players || []).filter(okP).length, 0)} jugadores aprobados · ${deadline() ? 'cierre de registro: ' + esc(fmtD(deadline())) : 'sin fecha de cierre (defínela en Ajustes)'}</p>
+  <p class="small mute">${S.teams.length} equipos inscritos · ${S.teams.reduce((s, t) => s + (t.players || []).filter(okP).length, 0)} jugadores aprobados · ${Number(cfg().cierreJ) ? 'registro de jugadores hasta la jornada ' + esc(cfg().cierreJ) : deadline() ? 'cierre de registro: ' + esc(fmtD(deadline())) : 'sin cierre de registro (defínelo en Ajustes › Reglas)'}</p>
   <div class="list">${all.map(t => { const b = bal.find(x => x.team === t.id) || {}, n = pendCount(t); const pill = t.st === 'pend' ? '<span class="pill y">Equipo por validar</span>' : t.st === 'rech' ? '<span class="pill no">Rechazado</span>' : n ? `<span class="pill y">${n} por validar</span>` : b.inscOk ? '<span class="pill ok">Inscrito</span>' : '<span class="pill no">Inscripción pendiente</span>'; return `<button class="mrow" style="grid-template-columns:30px minmax(0,1fr) auto" data-act="team" data-id="${esc(t.id)}">${crest(t.id)}<div><div style="font-weight:700">${esc(t.name)}</div><div class="small mute">${(t.players || []).length} jugadores · ${esc(t.delegate || 'Sin delegado')}${(t.owners || []).length ? ' · con dueño' : ''}</div></div>${pill}</button>`; }).join('') || '<div class="empty">Inscribe el primer equipo o comparte la app con los dueños para que se registren.</div>'}</div>`;
 }
 function aPagos() {
@@ -368,6 +376,16 @@ function aCal() {
   else if (nx.pending) po = '<p class="small mute">La siguiente ronda se genera cuando terminen todos los partidos de esta ronda.</p>';
   else if (nx.done && nx.champion) po = `<div class="champ">Campeón: ${esc(tname(nx.champion))}</div>`;
   if (PO.length) po += ' <button class="btn" data-act="rmpo">Borrar liguilla</button>';
+  if (openMode()) {
+    const st = ostate(), wait = S.allTeams.filter(t => divOf(t) === S.div && t.st === 'pend').length;
+    po = !PO.length && st.last < st.total ? `<p class="small mute">La liguilla se genera al terminar la jornada ${st.total}. Pasan los primeros ${Number(c.playoffTeams) >= 8 ? 8 : 4} por puntos.</p>` : po;
+    return `<h2 style="margin-top:4px">Rol semanal abierto</h2>
+    <div class="card"><p style="margin-top:0">${st.last ? `Van <b>${st.last} de ${st.total} jornadas</b> publicadas.` : `Torneo de <b>${st.total} jornadas</b>, cada ${esc(dayName(c))} desde el ${esc(fmtD(c.startDate))}.`} ${st.next ? `El rol de la jornada ${st.next} se publica solo el <b>${esc(fmtD(st.pubDate))}</b> con todos los equipos aprobados hasta ese día.` : 'Ya se publicaron todas las jornadas.'}</p>
+    <p class="small mute">${n} equipos en el rol${wait ? ` · ${wait} por aprobar` : ''}. Primero se enfrentan quienes no han jugado entre sí; descansa quien lleva más partidos; con horarios libres, los que van atrás juegan un partido extra.</p>
+    ${st.next ? `<button class="btn pri" data-act="pubnow" ${n < 2 ? 'disabled' : ''}>Publicar el rol de la jornada ${st.next} ahora</button>` : ''}</div>
+    <h2>Liguilla</h2>${po}
+    ${S.matches.length ? `<h2>Jornadas publicadas</h2>${roundsList().map(r => { const ms = sorted().filter(m => r.k === 'PO' ? m.phase !== 'R' : m.phase === 'R' && 'R' + m.round === r.k); return `<div class="dayh">${r.k === 'PO' ? 'Liguilla' : 'Jornada ' + r.k.slice(1)}<span class="small mute sp">${esc(fmtD(ms[0].date))}</span></div><div class="list">${ms.map(m => mrow(m).replace('data-act="match"', 'data-act="editmatch"')).join('')}</div>`; }).join('')}` : ''}`;
+  }
   return `<h2 style="margin-top:4px">Fase regular</h2>
   ${R.length ? `<p class="mute">${new Set(R.map(m => m.round)).size} jornadas · ${R.length} partidos · ${fin} jugados. Toca un partido para cambiar fecha, hora, cancha o árbitro.</p>
    <div class="row"><button class="btn" data-act="addmatch">+ Agregar partido</button><button class="btn" data-act="regen" ${fin ? 'disabled' : ''}>Regenerar calendario</button></div>${fin ? '<p class="small mute">Ya hay partidos jugados; para cambios usa la edición de cada partido.</p>' : ''}`
@@ -381,7 +399,12 @@ function aAjustes() {
   <form class="fg card" data-form="lg">
     <label class="f">Nombre de la liga<input id="c-name" name="name" required value="${esc(c.name)}"></label>
     <label class="f">Torneo<input id="c-season" name="season" value="${esc(c.season)}"></label>
-    <div class="two"><label class="f">Cierre de registro de jugadores<input id="c-cierre" name="cierre" type="date" value="${esc(c.cierre || '')}"></label><label class="f">Días para levantar reclamos<input id="c-plazo" name="plazoReclamo" type="number" min="1" max="15" value="${esc(c.plazoReclamo || 2)}"></label></div>
+    <div class="two"><label class="f">Días para levantar reclamos<input id="c-plazo" name="plazoReclamo" type="number" min="1" max="15" value="${esc(c.plazoReclamo || 2)}"></label><label class="f">Inscripción de equipos<select id="c-insc" name="inscAbiertas"><option value="1" ${c.inscAbiertas !== false ? 'selected' : ''}>Abierta</option><option value="0" ${c.inscAbiertas === false ? 'selected' : ''}>Cerrada</option></select></label></div>
+    <p class="small mute" style="margin:0">Lo siguiente aparece en la ficha pública de la liga; lo que dejes vacío no se muestra.</p>
+    <label class="f">Dirección de las canchas<input id="c-addr" name="address" maxlength="160" value="${esc(c.address || '')}" placeholder="Calle, número, colonia, alcaldía"></label>
+    <label class="f">WhatsApp de la liga<input id="c-wa" name="whatsapp" type="tel" maxlength="20" value="${esc(c.whatsapp || '')}" placeholder="10 dígitos"></label>
+    <label class="f">Premios<textarea id="c-prem" name="premios" rows="3" maxlength="600" placeholder="Ej. Campeón $10,000 y trofeo · Subcampeón $5,000 · Campeón de goleo $1,000">${esc(c.premios || '')}</textarea></label>
+    <label class="f">Cómo pagar la inscripción<textarea id="c-pago" name="pagoInfo" rows="2" maxlength="300" placeholder="Ej. Transferencia a nombre de… o en efectivo con el administrador">${esc(c.pagoInfo || '')}</textarea></label>
     <label class="f">Forma de captura<select id="c-cap" name="captura"><option value="digital" ${c.captura !== 'papel' ? 'selected' : ''}>Cédula digital en el celular</option><option value="papel" ${c.captura === 'papel' ? 'selected' : ''}>Cédula en papel con foto</option></select></label>
     <label class="f">Reglamento (lo ven todos en la Tabla)<textarea id="c-regl" name="reglamento" rows="5" maxlength="6000" placeholder="Ej. Los partidos inician con 5 minutos de tolerancia...">${esc(c.reglamento || '')}</textarea></label>
     <button class="btn pri">Guardar datos de la liga</button>
@@ -393,6 +416,11 @@ function aAjustes() {
   <h2>Reglas ${multi() ? 'de ' + esc(divName(S.div)) : 'del torneo'}</h2>
   ${multi() ? `<p class="mute" style="margin-top:-4px">Solo aplican a ${esc(divName(S.div))}. Para editar otra división, cámbiala arriba. Al generar calendarios, la app no usa una cancha y horario ya ocupados por otra división.</p>` : ''}
   <form class="fg card" data-form="cfg">
+    <label class="f">Modo de juego<select id="c-modo" name="modo"><option value="abierto" ${c.modo === 'abierto' ? 'selected' : ''}>Rol semanal abierto: los equipos entran en cualquier jornada</option><option value="fijo" ${c.modo !== 'abierto' ? 'selected' : ''}>Calendario fijo: todos contra todos desde el inicio</option></select></label>
+    <div class="two"><label class="f">Jornadas del torneo (rol abierto)<input id="c-jor" name="jornadas" type="number" min="2" max="60" value="${esc(c.jornadas)}"></label><label class="f">Publicar el rol (días antes)<input id="c-pub" name="publica" type="number" min="0" max="6" value="${esc(c.publica)}"></label></div>
+    <div class="two"><label class="f">Cierre de registro de jugadores (jornada)<input id="c-cj" name="cierreJ" type="number" min="0" max="60" value="${esc(c.cierreJ || '')}" placeholder="Sin cierre"></label><label class="f">Tope de jugadores por equipo<input id="c-mx" name="maxJug" type="number" min="7" max="40" value="${esc(c.maxJug)}"></label></div>
+    <label class="f">Partidos mínimos para jugar la liguilla<input id="c-ml" name="minLiguilla" type="number" min="0" max="20" value="${esc(c.minLiguilla)}"></label>
+    <p class="small mute" style="margin:-6px 0 0">Un equipo que llega después del cierre registra a sus jugadores hasta antes de su primer partido. Para la liguilla, cada jugador necesita el mínimo de partidos o la mitad de los de su equipo, lo que sea menor; cuenta la lista que pasa el árbitro en Credenciales.</p>
     <div class="two"><label class="f">Primera jornada<input id="c-start" name="startDate" type="date" required value="${esc(c.startDate)}"></label><label class="f">Vueltas<select id="c-vueltas" name="vueltas"><option value="1" ${Number(c.vueltas) !== 2 ? 'selected' : ''}>Una vuelta</option><option value="2" ${Number(c.vueltas) === 2 ? 'selected' : ''}>Ida y vuelta</option></select></label></div>
     <label class="f">Canchas (separadas por coma)<input id="c-fields" name="fields" value="${esc(c.fields.join(', '))}"></label>
     <label class="f">Horarios (separados por coma)<input id="c-slots" name="slots" value="${esc(c.slots.join(', '))}"></label>
@@ -418,11 +446,12 @@ function guide() {
   const R = S.matches.filter(m => m.phase === 'R'), PO = S.matches.filter(m => m.phase !== 'R');
   const btn = (l, act, t) => `<button class="btn pri" data-act="${act}"${t ? ` data-t="${t}"` : ''}>${l}</button>`;
   const steps = [
-    { done: !!deadline(), t: 'Define la fecha de cierre de registro', h: 'En Ajustes revisa también canchas, horarios, cuotas y tarjetas de esta división.', b: btn('Ir a Ajustes', 'atab', 'ajustes') },
+    { done: !!(Number(c.cierreJ) || deadline()), t: 'Elige la jornada de cierre de registro de jugadores', h: 'En Ajustes › Reglas revisa también el modo de juego, canchas, horarios, cuotas y tarjetas de esta división.', b: btn('Ir a Ajustes', 'atab', 'ajustes') },
     ...(typeof guideExtra === 'function' ? guideExtra() : []),
     { done: divT.length >= 2, t: 'Inscribe a los equipos', h: 'Al inscribir cada equipo, copia su código y mándaselo al dueño por WhatsApp para que suba a sus jugadores.', b: btn('+ Inscribir equipo', 'newteam') },
     { done: S.teams.length >= 2 && !pend, t: 'Valida equipos y jugadores', h: pend ? `Hay ${pendTxt}. Revisa foto y número de cada jugador.` : 'Cuando los dueños suban jugadores, aparecerán aquí por validar.', b: btn('Revisar', 'atab', 'equipos') },
-    { done: R.length > 0, t: 'Genera el calendario', h: 'Hazlo después del cierre de registro: todas las jornadas con fecha, hora y cancha.', b: btn('Ir a Calendario', 'atab', 'calendario') }
+    openMode() ? { done: R.length > 0, t: 'Publica el primer rol', h: `La app lo publica sola el ${esc(fmtD(ostate().pubDate || c.startDate))} con los equipos aprobados. Si ya están todos, puedes publicarlo antes.`, b: btn('Ir a Calendario', 'atab', 'calendario') }
+      : { done: R.length > 0, t: 'Genera el calendario', h: 'Hazlo después del cierre de registro: todas las jornadas con fecha, hora y cancha.', b: btn('Ir a Calendario', 'atab', 'calendario') }
   ];
   if (steps.some(s => !s.done) && !R.length) {
     const ok = steps.filter(s => s.done).length, next = steps.findIndex(s => !s.done);
@@ -441,7 +470,7 @@ function guide() {
     pend && [pendTxt, btn('Revisar', 'atab', 'equipos')],
     noRef && [`${noRef} ${noRef === 1 ? 'partido' : 'partidos'} de esta semana sin árbitro`, btn('Asignar', 'atab', 'calendario')],
     debt && [`${debt} ${debt === 1 ? 'equipo debe' : 'equipos deben'} inscripción o arbitraje`, btn('Ver pagos', 'atab', 'pagos')],
-    R.length && !PO.length && R.every(m => m.status === 'fin') && ['Terminó la fase regular: genera la liguilla', btn('Ir a Calendario', 'atab', 'calendario')],
+    R.length && !PO.length && R.every(m => m.status === 'fin') && (!openMode() || ostate().last >= ostate().total) && ['Terminó la fase regular: genera la liguilla', btn('Ir a Calendario', 'atab', 'calendario')],
     nx && nx.matches && [`Lista la siguiente ronda: ${PH[nx.matches[0].phase].toLowerCase()}`, btn('Generar', 'atab', 'calendario')],
     nx && nx.done && nx.champion && [`Campeón: ${esc(tname(nx.champion))}. Exporta tus archivos del torneo`, btn('Exportar', 'atab', 'ajustes')]
   ].filter(Boolean);
@@ -472,15 +501,15 @@ const SH = {
     const D = derive();
     return `<h2>${EVN[t]} · ${esc(tname(tid))}</h2>
     <div class="row" style="align-items:end;margin-bottom:12px"><label class="f" style="width:110px">Minuto<input id="ev-min" type="number" min="1" max="130" inputmode="numeric" value="${minuteOf(m)}"></label>${t === 'roja' ? `<label class="f sp">Motivo de la roja<select id="ev-reason">${RED.map(r => `<option>${r}</option>`).join('')}</select></label>` : ''}</div>
-    <div class="plist">${players(tid).slice().sort((x, y) => (!!indOf(D, m, x)) - (!!indOf(D, m, y)) || x.num - y.num).map(p => { const ind = indOf(D, m, p); return `<button class="pbtn ${ind ? 'bad' : ''}" data-act="addev" data-t="${t}" data-team="${esc(tid)}" data-p="${esc(p.id)}"><b>${esc(p.num)}</b><span>${esc(p.name)}${ind ? `<small>${ind === 'susp' ? 'Suspendido: no puede jugar este partido' : 'No validado por la liga'}</small>` : ''}</span></button>`; }).join('')}
+    <div class="plist">${players(tid).slice().sort((x, y) => (!!indOf(D, m, x)) - (!!indOf(D, m, y)) || x.num - y.num).map(p => { const ind = indOf(D, m, p); return `<button class="pbtn ${ind ? 'bad' : ''}" data-act="addev" data-t="${t}" data-team="${esc(tid)}" data-p="${esc(p.id)}"><b>${esc(p.num)}</b><span>${esc(p.name)}${ind ? `<small>${IND[ind]}</small>` : ''}</span></button>`; }).join('')}
     <button class="pbtn" data-act="addev" data-t="${t}" data-team="${esc(tid)}" data-p=""><b>?</b><span>Jugador no registrado</span></button></div>`;
   },
   team(id) {
     const t = id ? team(id) : null, ps = t ? (t.players || []).slice().sort((a, b) => a.num - b.num) : [];
     const pend = ps.filter(p => p.st === 'pend'), rest = ps.filter(p => p.st !== 'pend');
-    const late = closed();
+    const late = t ? rosterClosed(t) : false;
     return `<h2>${t ? esc(t.name) : 'Inscribir equipo'}</h2>
-    ${t && t.st === 'pend' ? `<div class="banner"><b>Equipo registrado por su dueño.</b> Revisa el nombre y los datos.<div class="row" style="margin-top:8px"><button class="btn pri" data-act="okteam" data-id="${esc(id)}">Aprobar equipo</button><button class="btn" data-act="rejp" data-team="${esc(id)}" data-p="">Rechazar</button></div></div>` : ''}
+    ${t && t.st === 'pend' ? `<div class="banner"><b>Equipo registrado por su dueño${multi() ? ' en ' + esc(divName(divOf(t))) : ''}.</b> ${openMode(divOf(t)) ? `Al confirmar su pago entra al rol de la jornada ${ostate(divOf(t)).next || '—'}.` : 'Revisa el nombre y los datos.'}<div class="row" style="margin-top:8px"><button class="btn pri" data-act="payok" data-id="${esc(id)}">Confirmar pago y aprobar</button><button class="btn" data-act="okteam" data-id="${esc(id)}">Aprobar sin pago</button><button class="btn" data-act="rejp" data-team="${esc(id)}" data-p="">Rechazar</button></div></div>` : ''}
     ${t && t.st === 'rech' ? `<div class="banner">Equipo rechazado: ${esc(t.note || '')}<div class="row" style="margin-top:8px"><button class="btn" data-act="okteam" data-id="${esc(id)}">Aprobar de todos modos</button></div></div>` : ''}
     <form class="fg" data-form="team" data-id="${esc(id || '')}">
       <label class="f">Nombre del equipo<input id="t-name" name="name" required maxlength="40" value="${esc(t ? t.name : '')}"></label>
@@ -490,9 +519,9 @@ const SH = {
     </form>
     ${t ? `<div class="card" style="margin-top:14px"><b>Código para el dueño del equipo</b><p class="small mute" style="margin:2px 0 8px">Con este código el dueño vincula su cuenta y sube a sus jugadores. Compártelo solo con él.</p>${t.code ? `<div class="row"><span class="code">${esc(t.code)}</span><button class="chip" data-act="copycode" data-code="${esc(t.code)}">Copiar</button><button class="chip" data-act="gencode" data-id="${esc(id)}">Cambiar código</button></div>` : `<button class="btn" data-act="gencode" data-id="${esc(id)}">Generar código</button>`}</div>
     ${pend.length ? `<div class="row" style="margin:18px 0 8px"><h3 class="sp">Por validar (${pend.length})</h3><button class="btn pri" data-act="okall" data-team="${esc(id)}">Aprobar todos</button></div>
-    <div class="list">${pend.map(p => `<div class="prow">${avatar(p, 'lg')}<div><div style="font-weight:600"><b class="num">${esc(p.num)}</b> ${esc(p.name)}</div>${photoSrc(p) ? '' : '<div class="small" style="color:var(--red)">Sin foto</div>'}</div><div class="row" style="gap:6px"><button class="chip" data-act="okp" data-team="${esc(id)}" data-p="${esc(p.id)}">Aprobar</button><button class="chip" data-act="rejp" data-team="${esc(id)}" data-p="${esc(p.id)}">Rechazar</button></div></div>`).join('')}</div>` : ''}
+    <div class="list">${pend.map(p => { const dup = dupOf(t, p); return `<div class="prow">${avatar(p, 'lg')}<div><div style="font-weight:600"><b class="num">${esc(p.num)}</b> ${esc(p.name)}</div>${photoSrc(p) ? '' : '<div class="small" style="color:var(--red)">Sin foto</div>'}${dup ? `<div class="small" style="color:var(--red)">Posible duplicado: también está en ${esc(dup.name)}</div>` : ''}${(t.dobs || {})[p.id] ? `<div class="small mute">Nació el ${esc(fmtD(t.dobs[p.id]))} ${esc(t.dobs[p.id].slice(0, 4))}</div>` : ''}</div><div class="row" style="gap:6px"><button class="chip" data-act="okp" data-team="${esc(id)}" data-p="${esc(p.id)}">Aprobar</button><button class="chip" data-act="rejp" data-team="${esc(id)}" data-p="${esc(p.id)}">Rechazar</button></div></div>`; }).join('')}</div>` : ''}
     <div class="row" style="margin:18px 0 8px"><h3 class="sp">Plantel (${rest.filter(okP).length} aprobados)</h3><button class="btn" data-act="oplayer" data-team="${esc(id)}">+ Agregar</button></div>
-    ${late ? '<p class="small mute" style="margin-top:-4px">El registro ya cerró: cada alta pide un motivo que queda registrado.</p>' : ''}
+    ${late ? `<p class="small mute" style="margin-top:-4px">El registro de este equipo ya cerró: cada alta extraordinaria pide un motivo y los rivales la ven (${lateUsed(t)} de 2 usadas).</p>` : ''}
     <div class="list">${rest.map(p => `<div class="prow">${avatar(p)}<div><div style="font-weight:600"><b class="num">${esc(p.num)}</b> ${esc(p.name)}</div>${p.st === 'rech' ? `<span class="pill no">Rechazado</span> <span class="small mute">${esc(p.note || '')}</span>` : ''}${p.late ? `<div class="small mute">Alta tardía: ${esc(p.late.reason)}</div>` : ''}</div><div class="row" style="gap:6px">${okP(p) ? `<button class="chip" data-act="sanc" data-team="${esc(id)}" data-p="${esc(p.id)}">Sancionar</button>` : ''}<button class="del" data-act="orm" data-team="${esc(id)}" data-p="${esc(p.id)}" aria-label="Quitar jugador">×</button></div></div>`).join('') || '<p class="mute">Aún no hay jugadores.</p>'}</div>
     ${S.sanctions.filter(s => s.team === id).length ? `<h3 style="margin:18px 0 8px">Sanciones de la liga</h3><div class="list">${S.sanctions.filter(s => s.team === id).map(s => `<div class="prow" style="grid-template-columns:minmax(0,1fr) auto"><div><b>${esc(pname(id, s.player))}</b><div class="small mute">${esc(s.games)} ${Number(s.games) === 1 ? 'partido' : 'partidos'} · ${esc(s.reason)} · desde ${esc(fmtD(s.date))}</div></div><button class="del" data-act="rmsanc" data-id="${esc(s.id)}" aria-label="Quitar sanción">×</button></div>`).join('')}</div>` : ''}
     <button class="btn warn" style="margin-top:20px" data-act="rmteam" data-id="${esc(id)}">Dar de baja al equipo</button>` : ''}`;
@@ -572,7 +601,7 @@ function render() {
   const c = cfg();
   $('#lname').textContent = S.cfg ? c.name : 'Liga Fútbol 7';
   const R = S.matches.filter(m => m.phase === 'R'), done = new Set(R.filter(m => m.status === 'fin').map(m => m.round));
-  const total = new Set(R.map(m => m.round)).size;
+  const total = openMode() ? Number(c.jornadas) || 0 : new Set(R.map(m => m.round)).size;
   $('#lsub').textContent = !S.loaded && !S.cfg ? 'Cargando…' : S.cfg ? `${multi() ? divName(S.div) + ' · ' : ''}${c.season}${total ? ' · ' + done.size + ' de ' + total + ' jornadas' : ''}` : 'Sin configurar';
   const V = tabsFor().includes(S.view) ? S.view : 'tabla';
   renderNav(V);
@@ -590,6 +619,7 @@ function render() {
   main.innerHTML = `<div class="wrap">${top}${bar}${html}</div>`;
   if (key === lastView) main.scrollTop = st; lastView = key;
   if (S.sheet && S.sheet.live) $('#sheetBody').innerHTML = SH[S.sheet.kind](S.sheet.arg);
+  if (typeof autoRol === 'function') { clearTimeout(render.ar); render.ar = setTimeout(autoRol, 1500); }
 }
 setInterval(() => { const m = S.ref && mById(S.ref); const el = $('#clk'); if (m && el && m.status === 'vivo') el.textContent = 'Minuto ' + minuteOf(m); }, 15000);
 
@@ -671,7 +701,7 @@ const FORM = {
   },
   cfg: v => {
     const list = s => String(s || '').split(',').map(x => x.trim()).filter(Boolean);
-    const r = { startDate: v.startDate, vueltas: Number(v.vueltas), fields: list(v.fields).length ? list(v.fields) : ['Cancha 1'], slots: list(v.slots).filter(x => /^\d{1,2}:\d{2}$/.test(x)).map(x => x.padStart(5, '0')), fee: Number(v.fee) || 0, refFee: Number(v.refFee) || 0, yellowLimit: Math.max(1, Number(v.yellowLimit) || 3), redGames: Math.max(1, Number(v.redGames) || 1), playoffTeams: Number(v.playoffTeams), duracion: Math.max(10, Math.min(120, Number(v.duracion) || 50)) };
+    const r = { modo: v.modo === 'abierto' ? 'abierto' : 'fijo', jornadas: Math.max(2, Math.min(60, Number(v.jornadas) || 11)), publica: Math.max(0, Math.min(6, Number(v.publica) || 0)), cierreJ: Math.max(0, Number(v.cierreJ) || 0), maxJug: Math.max(7, Number(v.maxJug) || 20), minLiguilla: Math.max(0, Number(v.minLiguilla) || 0), startDate: v.startDate, vueltas: Number(v.vueltas), fields: list(v.fields).length ? list(v.fields) : ['Cancha 1'], slots: list(v.slots).filter(x => /^\d{1,2}:\d{2}$/.test(x)).map(x => x.padStart(5, '0')), fee: Number(v.fee) || 0, refFee: Number(v.refFee) || 0, yellowLimit: Math.max(1, Number(v.yellowLimit) || 3), redGames: Math.max(1, Number(v.redGames) || 1), playoffTeams: Number(v.playoffTeams), duracion: Math.max(10, Math.min(120, Number(v.duracion) || 50)) };
     if (!r.slots.length) r.slots = ['09:00'];
     const base = S.cfg ? clone(S.cfg) : C.cfgOf({});
     if (Array.isArray(base.divs) && base.divs.length) base.divs = base.divs.map(d => d.id === S.div ? Object.assign(d, r) : d);
@@ -680,7 +710,7 @@ const FORM = {
   },
   lg: v => {
     const base = S.cfg ? clone(S.cfg) : C.cfgOf({});
-    Object.assign(base, { name: v.name.trim() || 'Mi liga', season: v.season.trim(), captura: v.captura === 'papel' ? 'papel' : 'digital', cierre: /^\d{4}-\d{2}-\d{2}$/.test(v.cierre || '') ? v.cierre : '', reglamento: String(v.reglamento || '').slice(0, 6000), plazoReclamo: Math.max(1, Math.min(15, Number(v.plazoReclamo) || 2)) });
+    Object.assign(base, { name: v.name.trim() || 'Mi liga', season: v.season.trim(), captura: v.captura === 'papel' ? 'papel' : 'digital', reglamento: String(v.reglamento || '').slice(0, 6000), plazoReclamo: Math.max(1, Math.min(15, Number(v.plazoReclamo) || 2)), inscAbiertas: v.inscAbiertas !== '0', address: String(v.address || '').trim().slice(0, 160), whatsapp: String(v.whatsapp || '').replace(/[^\d+]/g, '').slice(0, 15), premios: String(v.premios || '').trim().slice(0, 600), pagoInfo: String(v.pagoInfo || '').trim().slice(0, 300) });
     put('config', 'league', base); toast('Datos de la liga guardados');
   },
   divadd: v => {
@@ -702,6 +732,7 @@ const FORM = {
   team: (v, f) => {
     const id = f.dataset.id, old = id ? clone(team(id)) : { id: C.uid('t'), div: S.div, players: [] };
     const t = Object.assign(old, { name: v.name.trim(), delegate: v.delegate.trim(), phone: v.phone.trim(), color: okColor(v.color) });
+    if (!id && openMode()) t.fee = C.lateFee(S.matches, cfg());
     if (!id && S.teams.some(x => x.name.toLowerCase() === t.name.toLowerCase())) return toast('Ya existe un equipo con ese nombre');
     put('teams', t.id, t); toast(id ? 'Equipo actualizado' : 'Equipo inscrito'); openSheet('team', t.id);
   },
@@ -942,9 +973,22 @@ function indOf(D, m, p) {
   if (!p || !m) return '';
   if (C.suspendedIn(D.sx, m.id, p.id)) return 'susp';
   if (!okP(p)) return 'noval';
+  if (m.phase !== 'R' && !eligible(m, p)) return 'noelig';
   return '';
 }
-const indTag = e => e.ind ? ` · <b style="color:var(--red)">${e.ind === 'susp' ? 'Jugador suspendido' : 'Jugador no validado'}</b>` : '';
+const IND = { susp: 'Suspendido: no puede jugar este partido', noval: 'No validado por la liga', noelig: 'No elegible para liguilla: le faltan partidos jugados' };
+const INDS = { susp: 'Suspendido', noval: 'No validado', noelig: 'No elegible para liguilla' };
+/* asistencia: lista del árbitro en credenciales, más quien tuvo gol o tarjeta */
+const tidOfP = pid => (S.allTeams.find(t => (t.players || []).some(p => p.id === pid)) || {}).id;
+const was = (m, pid) => (m.pres && m.pres[pid]) || (m.events || []).some(e => e.player === pid);
+function eligible(m, p) {
+  const tid = tidOfP(p.id); if (!tid) return true;
+  const R = matchesOf(divOf(m)).filter(x => x.phase === 'R' && x.status === 'fin' && (x.home === tid || x.away === tid));
+  if (!R.some(x => x.pres && Object.keys(x.pres).length)) return true; /* sin lista no se puede juzgar */
+  const need = Math.min(Number(cfg(divOf(m)).minLiguilla) || 0, Math.ceil(R.length / 2));
+  return R.filter(x => was(x, p.id)).length >= need;
+}
+const indTag = e => e.ind ? ` · <b style="color:var(--red)">${{ susp: 'Jugador suspendido', noval: 'Jugador no validado', noelig: 'Jugador no elegible para liguilla' }[e.ind] || ''}</b>` : '';
 function outBanner(m, D) {
   const rows = [m.home, m.away].map(tid => ({ tid, ps: D.sx.filter(s => s.team === tid && s.out.includes(m.id)).map(s => player(tid, s.player)).filter(Boolean) })).filter(r => r.ps.length);
   if (!rows.length) return '';
@@ -959,7 +1003,7 @@ function reportInd(m) {
     seen[e.player] = 1;
     if (S.claims.some(c => c.auto && c.match === m.id && c.player === e.player)) return;
     const evs = (m.events || []).filter(x => x.player === e.player && x.t !== 'falta').map(x => EVN[x.t].toLowerCase());
-    put('claims', C.uid('c'), { auto: true, type: 'alineacion', ind, match: m.id, team: e.team === m.home ? m.away : m.home, against: e.team, player: e.player, detail: `La cédula registró ${evs.join(', ')} a #${p.num} ${p.name} (${tname(e.team)}), que ${ind === 'susp' ? 'estaba suspendido para este partido' : 'no está validado por la liga'}.`, status: 'abierto', at: Date.now(), by: S.uid || '' });
+    put('claims', C.uid('c'), { auto: true, type: 'alineacion', ind, match: m.id, team: e.team === m.home ? m.away : m.home, against: e.team, player: e.player, detail: `La cédula registró ${evs.join(', ')} a #${p.num} ${p.name} (${tname(e.team)}), que ${{ susp: 'estaba suspendido para este partido', noval: 'no está validado por la liga', noelig: 'no tenía los partidos mínimos para jugar la liguilla' }[ind]}.`, status: 'abierto', at: Date.now(), by: S.uid || '' });
   });
 }
 function claimAlerts() {
@@ -1071,6 +1115,22 @@ const myTeams = () => S.uid ? S.allTeams.filter(t => (t.owners || []).includes(S
 const isTeamOwner = () => !S.owner && myTeams().length > 0;
 const deadline = () => cfg().cierre || '';
 const closed = () => !!deadline() && today() > deadline();
+/* registro de jugadores: cierra al jugarse la jornada X; un equipo que llega después registra hasta antes de su primer partido */
+function rosterClosed(t) {
+  if (!t) return closed();
+  const did = divOf(t), c = cfg(did), X = Number(c.cierreJ) || 0;
+  if (!X) return !!c.cierre && today() > c.cierre;
+  const M = matchesOf(did).filter(m => m.phase === 'R' && m.status !== 'prog');
+  return M.some(m => Number(m.round) >= X) && M.some(m => m.home === t.id || m.away === t.id);
+}
+const activeP = t => (t.players || []).filter(p => p.st !== 'rech');
+const lateUsed = t => (t.players || []).filter(p => p.late && p.st !== 'rech').length;
+const normN = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+/* un jugador, un equipo: mismo nombre (y fecha de nacimiento, si ambas existen) en otro equipo de la división */
+function dupOf(t, p) {
+  const n = normN(p.name), dob = (t.dobs || {})[p.id];
+  return S.allTeams.filter(o => o.id !== t.id && o.st !== 'rech' && divOf(o) === divOf(t)).find(o => (o.players || []).some(q => q.st !== 'rech' && normN(q.name) === n && (!dob || !(o.dobs || {})[q.id] || (o.dobs || {})[q.id] === dob)));
+}
 const genCode = () => Array.from({ length: 6 }, () => 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[Math.floor(Math.random() * 32)]).join('');
 const pendCount = t => (t.players || []).filter(p => p.st === 'pend').length;
 const ST = { pend: ['Por validar', 'y'], ok: ['Aprobado', 'ok'], rech: ['Rechazado', 'no'] };
@@ -1084,7 +1144,13 @@ async function shrink(file) {
     return await new Promise(r => c.toBlob(b => r(b || file), 'image/jpeg', 0.82));
   } catch (e) { return file; }
 }
-function deadlineLine() {
+function deadlineLine(t) {
+  const X = t ? Number(cfg(divOf(t)).cierreJ) || 0 : 0;
+  if (X) {
+    if (rosterClosed(t)) return '<div class="banner">El registro de jugadores ya cerró para tu equipo. Solo la liga puede autorizar altas extraordinarias (máximo 2 por torneo).</div>';
+    const late = matchesOf(divOf(t)).some(m => m.phase === 'R' && m.status !== 'prog' && Number(m.round) >= X);
+    return `<p class="small"><b>${late ? 'Registra a todos tus jugadores antes de tu primer partido' : 'El registro de jugadores cierra al jugarse la jornada ' + X}</b> <span class="mute">· máximo ${esc(cfg(divOf(t)).maxJug)} jugadores. Después solo la liga puede autorizar altas.</span></p>`;
+  }
   if (!deadline()) return '<p class="small mute">La liga no ha fijado fecha de cierre de registros.</p>';
   const dd = C.diffDays(today(), deadline());
   return closed() ? `<div class="banner">El registro de jugadores cerró el ${esc(fmtD(deadline()))}. Solo el administrador puede autorizar altas.</div>` : `<p class="small"><b>Registro abierto hasta el ${esc(fmtD(deadline()))}</b> <span class="mute">(${dd === 0 ? 'hoy es el último día' : 'faltan ' + dd + (dd === 1 ? ' día' : ' días')})</span></p>`;
@@ -1094,14 +1160,16 @@ function ownerPanel(t) {
   const pend = ps.filter(p => p.st === 'pend').length, rech = ps.filter(p => p.st === 'rech').length;
   return `<div class="card" style="margin-bottom:8px"><div class="row">${crest(t.id, 'lg')}<div class="sp"><div class="small mute">Tu equipo</div><h3>${esc(t.name)}</h3></div>${t.st === 'pend' ? '<span class="pill y">Inscripción en revisión</span>' : t.st === 'rech' ? '<span class="pill no">Inscripción rechazada</span>' : '<span class="pill ok">Inscrito</span>'}</div>
   ${t.st === 'rech' && t.note ? `<p class="small" style="margin:8px 0 0"><b>Motivo:</b> ${esc(t.note)}</p>` : ''}
-  ${deadlineLine()}
+  ${firstRolLine(t)}
+  ${deadlineLine(t)}
   <p class="small mute" style="margin:0">${ps.length} jugadores · ${pend} por validar${rech ? ` · ${rech} rechazados` : ''}. Los aprobados ya no se pueden editar.</p>
-  <div class="row" style="margin-top:10px"><button class="btn pri" data-act="oplayer" data-team="${esc(t.id)}" ${closed() ? 'disabled' : ''}>+ Agregar jugador</button><button class="btn" data-act="oteam" data-id="${esc(t.id)}">Datos del equipo</button></div></div>
+  <div class="row" style="margin-top:10px"><button class="btn pri" data-act="oplayer" data-team="${esc(t.id)}" ${rosterClosed(t) || activeP(t).length >= Number(cfg(divOf(t)).maxJug || 99) ? 'disabled' : ''}>+ Agregar jugador</button><button class="btn" data-act="oteam" data-id="${esc(t.id)}">Datos del equipo</button></div></div>
   <div class="list">${ps.map(p => `<div class="prow">${avatar(p)}<div><div style="font-weight:600"><b class="num">${esc(p.num)}</b> ${esc(p.name)}</div>${stPill(p)}${p.st === 'rech' && p.note ? `<div class="small" style="color:var(--red)">${esc(p.note)}</div>` : ''}</div><div class="row" style="gap:6px">${p.st === 'ok' || !p.st ? '' : `<button class="chip" data-act="oplayer" data-team="${esc(t.id)}" data-p="${esc(p.id)}">Editar</button>`}<button class="del" data-act="orm" data-team="${esc(t.id)}" data-p="${esc(p.id)}" aria-label="Dar de baja">×</button></div></div>`).join('') || '<p class="mute">Agrega a tus jugadores con su foto y número. La liga los valida.</p>'}</div>`;
 }
 function ownerIntro() {
-  if (S.owner || !S.write || closed() && !S.allTeams.length) return '';
-  return `<div class="card" style="margin-bottom:8px"><b>¿Eres dueño de un equipo?</b><p class="small mute" style="margin:4px 0 10px">Registra tu equipo y a tus jugadores con foto. La liga los valida antes del cierre.</p><div class="row">${closed() ? '' : '<button class="btn pri" data-act="oteam" data-id="">Registrar mi equipo</button>'}<button class="btn" data-act="claim">Tengo un código de equipo</button></div></div>`;
+  if (S.owner || !S.write) return '';
+  const can = regDivs().length;
+  return `<div class="card" style="margin-bottom:8px"><b>¿Eres dueño de un equipo?</b><p class="small mute" style="margin:4px 0 10px">Inscribe tu equipo y registra a tus jugadores con foto. La liga los valida.</p><div class="row">${can ? '<button class="btn pri" data-act="oteam" data-id="">Inscribir mi equipo</button>' : ''}<button class="btn" data-act="claim">Tengo un código de equipo</button></div></div>`;
 }
 SH.oteam = id => {
   const t = id ? S.allTeams.find(x => x.id === id) : null, locked = t && okT(t) && t.st === 'ok';
@@ -1114,21 +1182,23 @@ SH.oteam = id => {
 SH.claim = () => `<h2>Código de equipo</h2><p class="mute" style="margin-top:-6px">Pídele a la liga el código de tu equipo y escríbelo aquí.</p><form class="fg" data-form="claim"><label class="f">Código<input id="cl-code" name="code" maxlength="6" required autocapitalize="characters" style="text-transform:uppercase;letter-spacing:.2em"></label><button class="btn pri">Vincular mi equipo</button></form>`;
 SH.oplayer = ({ team: tid, p: pid }) => {
   const t = S.allTeams.find(x => x.id === tid), p = pid && t ? (t.players || []).find(x => x.id === pid) : null;
-  const admin = S.owner, late = closed() && !p;
+  const admin = S.owner, late = rosterClosed(t) && !p;
   S.opPhoto = null;
   return `<h2>${p ? 'Editar jugador' : 'Agregar jugador'}</h2><form class="fg" data-form="oplayer" data-team="${esc(tid)}" data-p="${esc(pid || '')}">
   <div class="phpick">${avatar(p, 'xl')}<div class="phbtns"><label class="btn pri"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>Tomar foto<input id="op-cam" class="op-photo" type="file" accept="image/*" capture="environment" hidden></label><label class="btn"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="5" width="16" height="14" rx="2"/><path d="M4 16l5-5 4 4 3-3 4 4"/></svg>Elegir de la galería<input id="op-gal" class="op-photo" type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif" hidden></label></div></div>
   <p class="small mute" style="margin:-4px 0 0">Foto de frente, con la cara visible. El árbitro la usa para validar la identidad.</p>
   <div class="two"><label class="f">Número<input id="op-num" name="num" type="number" min="0" max="99" required value="${esc(p ? p.num : '')}"></label><label class="f">Nombre y apellido<input id="op-name" name="name" required maxlength="40" value="${esc(p ? p.name : '')}"></label></div>
-  ${admin && late ? '<label class="f">Motivo del alta después del cierre<input id="op-late" name="late" required maxlength="80" placeholder="Ej. sustituye a jugador lesionado"></label>' : ''}
+  <label class="f">Fecha de nacimiento<input id="op-dob" name="dob" type="date" ${admin ? '' : 'required'} value="${esc(p && t.dobs ? t.dobs[p.id] || '' : '')}"></label>
+  ${admin && late ? `<label class="f">Motivo del alta extraordinaria (${lateUsed(t)} de 2 usadas)<input id="op-late" name="late" required maxlength="80" placeholder="Ej. sustituye a jugador lesionado"></label><p class="small mute" style="margin:-6px 0 0">Los rivales de la división verán el aviso.</p>` : ''}
   <button class="btn pri" id="op-save">${admin ? 'Guardar jugador aprobado' : 'Enviar a validación'}</button></form>`;
 };
 SH.reject = ({ team: tid, p: pid }) => `<h2>Rechazar</h2><form class="fg" data-form="reject" data-team="${esc(tid)}" data-p="${esc(pid || '')}"><label class="f">Motivo (lo verá el dueño del equipo)<input id="rj-note" name="note" required maxlength="80" placeholder="${pid ? 'Ej. la foto no muestra la cara' : 'Ej. ya existe un equipo con ese nombre'}"></label><button class="btn warn">Rechazar</button></form>`;
 SH.creds = id => {
   const m = mById(id); if (!m) return '';
   const D = derive();
-  const side = tid => `<h3 style="margin:14px 0 8px">${esc(tname(tid))}</h3><div class="creds">${players(tid).slice().sort((a, b) => a.num - b.num).map(p => { const ind = indOf(D, m, p); return `<div class="cred ${ind ? 'bad' : ''}">${avatar(p, 'lg')}<b class="num">${esc(p.num)}</b><span>${esc(p.name)}</span>${ind === 'susp' ? '<small>Suspendido</small>' : ind ? '<small>No validado</small>' : ''}</div>`; }).join('') || '<p class="mute">Sin jugadores.</p>'}</div>`;
-  return `<h2>Credenciales</h2><p class="mute" style="margin-top:-6px">Compara cada foto con el jugador antes de iniciar. Los suspendidos y los no validados no pueden jugar.</p>${side(m.home)}${side(m.away)}`;
+  const can = S.write && !isTeamOwner();
+  const side = tid => { const ps = players(tid).slice().sort((a, b) => a.num - b.num), n = ps.filter(p => m.pres && m.pres[p.id]).length; return `<h3 style="margin:14px 0 8px">${esc(tname(tid))}${can ? ` <span class="small mute">· ${n} presentes</span>` : ''}</h3><div class="creds">${ps.map(p => { const ind = indOf(D, m, p), on = !!(m.pres && m.pres[p.id]); return `<${can ? 'button' : 'div'} class="cred ${ind ? 'bad' : ''} ${on ? 'on' : ''}" ${can ? `data-act="pres" data-m="${esc(m.id)}" data-p="${esc(p.id)}" aria-pressed="${on}"` : ''}>${avatar(p, 'lg')}<b class="num">${esc(p.num)}</b><span>${esc(p.name)}</span>${ind ? `<small>${INDS[ind]}</small>` : on ? '<small class="ok">Presente</small>' : ''}</${can ? 'button' : 'div'}>`; }).join('') || '<p class="mute">Sin jugadores.</p>'}</div>`; };
+  return `<h2>Credenciales</h2><p class="mute" style="margin-top:-6px">Compara cada foto con el jugador${can ? ' y toca a los que se presentan: la lista cuenta para poder jugar la liguilla' : ''}. Los marcados en rojo no pueden jugar.</p>${side(m.home)}${side(m.away)}`;
 };
 const saveTeam = t => put('teams', t.id, t);
 const findT = id => clone(S.allTeams.find(x => x.id === id));
@@ -1136,14 +1206,15 @@ Object.assign(ACT, {
   oteam: d => openSheet('oteam', d.id),
   claim: () => openSheet('claim'),
   oplayer: d => openSheet('oplayer', { team: d.team, p: d.p || '' }),
-  orm: d => ask('El jugador se da de baja del plantel.' + (closed() ? ' Como el registro ya cerró, no podrás agregar a otro sin autorización de la liga.' : ''), () => { const t = findT(d.team); t.players = (t.players || []).filter(p => p.id !== d.p); saveTeam(t); if (S.owner) openSheet('team', t.id); }),
+  orm: d => ask('El jugador se da de baja del plantel.' + (rosterClosed(team(d.team)) ? ' Como el registro ya cerró, no podrás agregar a otro sin autorización de la liga.' : ''), () => { const t = findT(d.team); t.players = (t.players || []).filter(p => p.id !== d.p); saveTeam(t); if (S.owner) openSheet('team', t.id); }),
   okp: d => { const t = findT(d.team); const p = t.players.find(x => x.id === d.p); if (p) { p.st = 'ok'; delete p.note; p.okAt = Date.now(); } saveTeam(t); openSheet('team', t.id); },
   okall: d => { const t = findT(d.team); (t.players || []).forEach(p => { if (p.st === 'pend') { p.st = 'ok'; delete p.note; p.okAt = Date.now(); } }); saveTeam(t); toast('Plantel aprobado'); openSheet('team', t.id); },
   rejp: d => openSheet('reject', { team: d.team, p: d.p || '' }),
   okteam: d => { const t = findT(d.id); t.st = 'ok'; delete t.note; saveTeam(t); toast('Equipo aprobado'); openSheet('team', t.id); },
   gencode: d => { const t = findT(d.id); t.code = genCode(); saveTeam(t); openSheet('team', t.id); },
   copycode: async d => { try { await navigator.clipboard.writeText(d.code); toast('Código copiado'); } catch (e) { toast('Código: ' + d.code); } },
-  creds: d => openSheet('creds', d.id)
+  creds: d => openSheet('creds', d.id, true),
+  pres: d => { const m = clone(mById(d.m)); if (!m) return; m.pres = m.pres || {}; if (m.pres[d.p]) delete m.pres[d.p]; else m.pres[d.p] = 1; put('matches', m.id, m); }
 });
 Object.assign(FORM, {
   oteam: (v, f) => {
@@ -1165,8 +1236,10 @@ Object.assign(FORM, {
   },
   oplayer: async (v, f) => {
     const tid = f.dataset.team, pid = f.dataset.p, admin = S.owner;
-    if (!admin && closed() && !pid) return toast('El registro ya cerró');
     const t = findT(tid); if (!t) return;
+    if (!admin && rosterClosed(t) && !pid) return toast('El registro de jugadores ya cerró');
+    if (!pid && activeP(t).length >= Number(cfg(divOf(t)).maxJug || 99)) return toast(`El tope es de ${cfg(divOf(t)).maxJug} jugadores por equipo`);
+    if (admin && rosterClosed(t) && !pid && lateUsed(t) >= 2) return toast('Este equipo ya usó sus 2 altas extraordinarias');
     t.players = t.players || [];
     const num = Number(v.num), name = v.name.trim();
     if (t.players.some(p => p.id !== pid && Number(p.num) === num)) return toast('Ese número ya está ocupado en tu equipo');
@@ -1181,8 +1254,9 @@ Object.assign(FORM, {
     if (p && okP(p) && p.st === 'ok' && !admin) return toast('Este jugador ya fue aprobado; no se puede editar');
     if (!p) { p = { id: C.uid('p') }; t2.players.push(p); }
     Object.assign(p, { name, num });
+    if (/^\d{4}-\d{2}-\d{2}$/.test(v.dob || '')) { t2.dobs = Object.assign({}, t2.dobs || {}, { [p.id]: v.dob }); }
     if (photo) { p.photo = photo; delete p.photoUrl; } else if (photoUrl) p.photoUrl = photoUrl;
-    if (admin) { p.st = 'ok'; delete p.note; if (v.late) p.late = { reason: v.late.trim(), at: Date.now() }; }
+    if (admin) { p.st = 'ok'; delete p.note; if (v.late) { p.late = { reason: v.late.trim(), at: Date.now() }; notify('alta', { team: t2.id, player: p.id }); } }
     else { p.st = 'pend'; delete p.note; }
     if (!admin && !p.photo && !p.photoUrl) toast('Guardado sin foto: la liga puede pedírtela');
     S.opPhoto = null; saveTeam(t2);
@@ -1250,6 +1324,121 @@ Object.assign(FORM, {
   notes: v => { const m = clone(curM()); if (!m) return; m.notes = String(v.notes || '').trim().slice(0, 1500); saveM(m); closeSheet(); toast('Incidencias guardadas'); }
 });
 
+/* ---------- ficha de la liga, inscripción abierta y rol semanal ---------- */
+/* divisiones que aceptan equipos: rol abierto con jornadas por jugar, o calendario fijo aún sin generar */
+const regDivs = () => S.cfg && S.cfg.inscAbiertas === false ? [] : divList().filter(d => { const c = cfg(d.id); if (c.modo === 'abierto') return !!C.openState(matchesOf(d.id), c).next; return !matchesOf(d.id).some(m => m.phase === 'R'); });
+function divFacts(did) {
+  const c = cfg(did), open = c.modo === 'abierto', st = C.openState(matchesOf(did), c);
+  const fee = open ? C.lateFee(matchesOf(did), c) : Number(c.fee) || 0;
+  return { c, open, st, fee, when: `${dayName(c)}s · ${c.slots.join(', ')} · ${c.fields.join(', ')}` };
+}
+function infoCard() {
+  if (!S.cfg) return '';
+  const c = cfg(), f = divFacts(S.div), lg = S.cfg;
+  const rows = [
+    ['Cuándo', `${f.when}`],
+    lg.address && ['Dónde', `${esc(lg.address)} · <a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(lg.address)}" target="_blank" rel="noopener">Ver mapa</a>`],
+    ['Cuotas', `Inscripción ${money(c.fee)}${f.open && f.fee !== Number(c.fee) ? ` (hoy ${money(f.fee)} por las jornadas que faltan)` : ''} · arbitraje ${money(c.refFee)} por partido`],
+    f.open ? ['Torneo', `${f.st.last ? 'Va en la jornada ' + f.st.last + ' de ' + f.st.total : f.st.total + ' jornadas desde el ' + esc(fmtD(c.startDate))} · después, liguilla con los primeros ${Number(c.playoffTeams) >= 8 ? 8 : 4}`] : ['Torneo', `Inicia el ${esc(fmtD(c.startDate))} · liguilla con los primeros ${Number(c.playoffTeams) >= 8 ? 8 : 4}`],
+    lg.premios && ['Premios', esc(lg.premios)],
+    lg.whatsapp && ['Contacto', `<a href="https://wa.me/${esc((lg.whatsapp.length === 10 ? '52' : '') + lg.whatsapp.replace(/\D/g, ''))}" target="_blank" rel="noopener">WhatsApp de la liga</a>`]
+  ].filter(Boolean);
+  const can = regDivs().some(d => d.id === S.div) && !isTeamOwner();
+  return `<details class="card info" ${S.admin || myTeams().length ? '' : 'open'}><summary><b>Información de la liga${multi() ? ' · ' + esc(divName(S.div)) : ''}</b>${can ? ' <span class="pill ok">Inscripciones abiertas</span>' : ''}</summary>
+  <dl class="facts">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>
+  <div class="row">${can ? '<button class="btn pri" data-act="inscribir">Inscribir mi equipo</button>' : ''}<button class="btn" data-act="shareleague">Compartir la liga</button></div></details>`;
+}
+function firstRolLine(t) {
+  const did = divOf(t); if (!openMode(did)) return '';
+  const st = ostate(did), plays = matchesOf(did).some(m => m.home === t.id || m.away === t.id);
+  if (t.st === 'pend') return `<p class="small" style="margin:8px 0 0"><b>Paga ${money(t.fee !== undefined ? t.fee : C.lateFee(matchesOf(did), cfg(did)))} a la liga.</b> ${S.cfg.pagoInfo ? esc(S.cfg.pagoInfo) + '. ' : ''}<span class="mute">Cuando confirme tu pago entrarás al rol${st.next ? ` de la jornada ${st.next}, que se publica el ${esc(fmtD(st.pubDate))}` : ''}.</span></p>`;
+  if (t.st === 'ok' && !plays && st.next) return `<p class="small" style="margin:8px 0 0"><b>Tu primer partido se publica el ${esc(fmtD(st.pubDate))}</b> <span class="mute">(jornada ${st.next}, ${esc(fmtD(st.playDate))}). Te llegará por correo y lo verás en Partidos.</span></p>`;
+  return '';
+}
+SH.oteam = id => {
+  const t = id ? S.allTeams.find(x => x.id === id) : null, locked = t && okT(t) && t.st === 'ok';
+  const ds = t ? [] : regDivs(), sel = ds.some(d => d.id === S.div) ? S.div : (ds[0] || {}).id;
+  const pickDiv = ds.length ? `<fieldset class="f divpick"><legend>¿En qué liga quieres jugar?</legend>${ds.map(d => { const f = divFacts(d.id); return `<label class="chk"><input type="radio" name="div" value="${esc(d.id)}" ${d.id === sel ? 'checked' : ''} required><span class="sp"><b>${esc(multi() ? d.name : S.cfg.name)}</b><span class="small mute" style="display:block">${f.when}</span><span class="small" style="display:block">Inscripción ${money(f.fee)}${f.open && f.st.last ? ` · va en la jornada ${f.st.last} de ${f.st.total}: jugarías hasta ${f.st.total - f.st.last} partidos` : ''}</span></span></label>`; }).join('')}</fieldset>
+  <p class="small mute" style="margin:-4px 0 0">Si llegas con el torneo empezado, todos tus partidos cuentan y entras a la liguilla si tus puntos te alcanzan.</p>` : '';
+  return `<h2>${t ? 'Datos del equipo' : 'Inscribir mi equipo'}</h2><form class="fg" data-form="oteam" data-id="${esc(id || '')}">
+  ${pickDiv}
+  <label class="f">Nombre del equipo<input id="o-name" name="name" required maxlength="40" value="${esc(t ? t.name : '')}" ${locked ? 'readonly' : ''}></label>${locked ? '<p class="small mute" style="margin:-6px 0 0">El nombre ya fue aprobado por la liga; para cambiarlo pídeselo al administrador.</p>' : ''}
+  <div class="two"><label class="f">Delegado o capitán<input id="o-del" name="delegate" maxlength="40" value="${esc(t ? t.delegate : '')}"></label><label class="f">Teléfono<input id="o-phone" name="phone" type="tel" maxlength="20" value="${esc(t ? t.phone : '')}"></label></div>
+  <label class="f" style="max-width:160px">Color<input id="o-color" name="color" type="color" value="${esc(okColor(t && t.color))}"></label>
+  <button class="btn pri">${t ? 'Guardar' : 'Inscribir equipo'}</button></form>`;
+};
+SH.inscrito = id => {
+  const t = team(id); if (!t) return '';
+  const did = divOf(t), st = ostate(did), open = openMode(did);
+  return `<h2>Equipo inscrito</h2><p><b>${esc(t.name)}</b>${multi() ? ' en ' + esc(divName(did)) : ''}.</p>
+  <ol class="steps"><li><b>Paga ${money(t.fee !== undefined ? t.fee : cfg(did).fee)}</b> a la liga.${S.cfg.pagoInfo ? ' ' + esc(S.cfg.pagoInfo) + '.' : ''}</li>
+  <li>La liga confirma tu pago y aprueba tu equipo.</li>
+  <li>${open && st.next ? `Entras al rol de la jornada ${st.next}, que se publica el <b>${esc(fmtD(st.pubDate))}</b>. Te llegará por correo y lo verás en Partidos.` : 'Entras al calendario del torneo.'}</li>
+  <li>Mientras tanto, registra a tus jugadores con foto en Mi equipo.</li></ol>
+  <button class="btn pri" data-act="close">Entendido</button>`;
+};
+SH.payok = id => {
+  const t = team(id); if (!t) return '';
+  const did = divOf(t), amt = t.fee !== undefined ? t.fee : (openMode(did) ? C.lateFee(matchesOf(did), cfg(did)) : cfg(did).fee);
+  return `<h2>Confirmar pago</h2><p class="mute" style="margin-top:-6px">${esc(t.name)} queda aprobado y se registra el pago de su inscripción.</p><form class="fg" data-form="payok" data-id="${esc(id)}">
+  <div class="two"><label class="f">Monto ($)<input id="po-amt" name="amount" type="number" min="0" required value="${esc(amt)}"></label><label class="f">Método<select id="po-method" name="method"><option>Transferencia</option><option>Efectivo</option><option>Tarjeta</option></select></label></div>
+  <button class="btn pri">Confirmar y aprobar</button></form>`;
+};
+Object.assign(ACT, {
+  inscribir: () => { if (!S.write && typeof PUB !== 'undefined' && PUB) return PUB.login(); openSheet('oteam', ''); },
+  shareleague: async () => { const url = location.origin + location.pathname, text = (S.cfg && S.cfg.name ? S.cfg.name + ': ' : '') + 'tabla, partidos e inscripciones'; try { if (navigator.share) return await navigator.share({ title: S.cfg.name, text, url }); await navigator.clipboard.writeText(url); toast('Enlace copiado'); } catch (e) {} },
+  payok: d => openSheet('payok', d.id),
+  pubnow: () => { const st = ostate(); ask(`Se publica el rol de la jornada ${st.next} con los ${S.teams.length} equipos aprobados. Los que se aprueben después entran a la siguiente.`, () => publishRound(S.div), { title: 'Publicar rol', yes: 'Publicar ahora' }); }
+});
+Object.assign(FORM, {
+  oteam: (v, f) => {
+    const id = f.dataset.id, name = v.name.trim();
+    if (S.allTeams.some(x => x.id !== id && x.name.toLowerCase() === name.toLowerCase())) return toast('Ya existe un equipo con ese nombre');
+    let t;
+    if (id) t = findT(id);
+    else {
+      const did = v.div && divList().some(d => d.id === v.div) ? v.div : S.div;
+      if (!regDivs().some(d => d.id === did)) return toast('Esa liga no tiene inscripciones abiertas');
+      const em = window.CPLAT && CPLAT.session && CPLAT.session.user ? CPLAT.session.user.email : '';
+      t = { id: C.uid('t'), div: did, players: [], st: 'pend', owners: [S.uid || 'demo'], code: genCode(), fee: divFacts(did).fee, at: Date.now() };
+      if (em) t.email = em;
+    }
+    if (!(id && t.st === 'ok')) t.name = name;
+    Object.assign(t, { delegate: v.delegate.trim(), phone: v.phone.trim(), color: okColor(v.color) });
+    if (t.st === 'rech') { t.st = 'pend'; delete t.note; }
+    saveTeam(t);
+    if (!id) { if (!S.favs.includes(t.id)) { S.favs = S.favs.concat(t.id); saveFavs(); } setDiv(t.div); notify('inscripcion', { team: t.id }); openSheet('inscrito', t.id); } else { closeSheet(); toast('Datos guardados'); }
+  },
+  payok: async (v, f) => {
+    const t = findT(f.dataset.id); if (!t) return;
+    const amt = Math.max(0, Number(v.amount) || 0);
+    t.st = 'ok'; delete t.note; t.fee = amt; saveTeam(t);
+    if (amt) await put('payments', C.uid('pay'), { team: t.id, concept: 'Inscripción', amount: amt, date: today(), method: v.method, note: '' });
+    const st = ostate(divOf(t)); closeSheet();
+    toast(openMode(divOf(t)) && st.next ? `Aprobado: entra al rol de la jornada ${st.next} (${fmtD(st.pubDate)})` : 'Pago confirmado y equipo aprobado');
+    notify('pago', { team: t.id, amount: amt });
+  }
+});
+/* publica la jornada siguiente de una división con rol abierto */
+const pubLock = {};
+async function publishRound(did) {
+  const c = cfg(did), st = C.openState(matchesOf(did), c), T = teamsOf(did);
+  if (!st.next || T.length < 2) return false;
+  const k = did + ':' + st.next; if (pubLock[k]) return false; pubLock[k] = 1;
+  const busy = new Set(S.allMatches.filter(m => divOf(m) !== did).map(m => m.date + '|' + m.time + '|' + m.field));
+  const ms = C.buildRound(T, matchesOf(did), c, st.next, busy).map(m => (m.div = did, m));
+  await putMany('matches', ms); S.round = null;
+  toast(`Rol de la jornada ${st.next}${multi() ? ' de ' + divName(did) : ''} publicado`);
+  notify('rol', { div: did, round: st.next });
+  return true;
+}
+/* respaldo en la app: si nadie lo publicó en el servidor, lo publica el administrador al abrir */
+function autoRol() {
+  if (!S.admin || !S.loaded || !S.cfg) return;
+  /* en la versión pública lo publica el servidor ese día; la app solo lo hace si se le pasó un día */
+  const late = st => window.CPLAT ? today() > st.pubDate : today() >= st.pubDate;
+  divList().forEach(d => { const c = cfg(d.id); if (c.modo !== 'abierto') return; const st = C.openState(matchesOf(d.id), c); if (st.next && late(st)) publishRound(d.id); });
+}
 function route() { const h = (location.hash || '').slice(1); S.view = LABEL[h] ? h : 'tabla'; closeSheet(); render(); }
 window.addEventListener('hashchange', route);
 

@@ -118,6 +118,26 @@ create policy docs_delete on public.docs for delete using (
   public.is_admin(league_id) or (col = 'prefs' and id = auth.uid()::text)
 );
 
+-- registro de jugadores cerrado: ya se jugó la jornada de cierre de su división y el equipo ya jugó
+create or replace function public.roster_locked(l uuid, tid text, d text) returns boolean
+language sql stable security definer set search_path = public as $$
+  with c as (select body from public.docs where league_id = l and col = 'config' and id = 'league'),
+  x as (
+    select coalesce(
+      nullif((select dv ->> 'cierreJ' from c, jsonb_array_elements(coalesce(c.body -> 'divs', '[]')) dv where dv ->> 'id' = d limit 1), ''),
+      nullif(c.body ->> 'cierreJ', ''), '0')::int as cj,
+      (select dv ->> 'id' from c, jsonb_array_elements(coalesce(c.body -> 'divs', '[]')) dv limit 1) as d0
+    from c)
+  select coalesce((select cj from x), 0) > 0
+    and exists (select 1 from public.docs m, x where m.league_id = l and m.col = 'matches'
+      and coalesce(m.body ->> 'div', x.d0, '') = coalesce(d, x.d0, '')
+      and m.body ->> 'phase' = 'R' and coalesce(m.body ->> 'status', 'prog') <> 'prog'
+      and (m.body ->> 'round') ~ '^\d+$' and (m.body ->> 'round')::int >= x.cj)
+    and exists (select 1 from public.docs m where m.league_id = l and m.col = 'matches'
+      and m.body ->> 'phase' = 'R' and coalesce(m.body ->> 'status', 'prog') <> 'prog'
+      and (m.body ->> 'home' = tid or m.body ->> 'away' = tid));
+$$;
+
 -- ============ Candado de validación ============
 -- un dueño no puede aprobar su propio equipo ni a sus jugadores, ni cambiar quién es dueño
 create or replace function public.guard_team() returns trigger
@@ -138,6 +158,14 @@ begin
     end if;
     if (new.body -> 'owners') is distinct from (old.body -> 'owners') then
       raise exception 'Los dueños se vinculan con el código del equipo';
+    end if;
+    if (new.body -> 'fee') is distinct from (old.body -> 'fee') or (new.body ->> 'div') is distinct from (old.body ->> 'div') then
+      raise exception 'Solo la liga puede cambiar la cuota o la división del equipo';
+    end if;
+    if public.roster_locked(new.league_id, new.id, new.body ->> 'div') and exists (
+      select 1 from jsonb_array_elements(coalesce(new.body -> 'players', '[]')) x
+      where not exists (select 1 from jsonb_array_elements(coalesce(old.body -> 'players', '[]')) y where y ->> 'id' = x ->> 'id')) then
+      raise exception 'El registro de jugadores ya cerró para este equipo';
     end if;
     for p in select * from jsonb_array_elements(coalesce(new.body -> 'players', '[]')) loop
       if coalesce(p ->> 'st', 'ok') = 'ok' then
