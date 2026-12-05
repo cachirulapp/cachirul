@@ -163,6 +163,7 @@ details.more summary{min-height:44px;display:flex;align-items:center;font-weight
 button.cred{border:0;color:inherit;font:inherit;cursor:pointer}
 .cred.on{outline:2px solid var(--acc)}
 .cred small.ok{color:var(--acc)}
+.cred small.mute{color:var(--mute)}
 .guide{margin-bottom:12px;border:1.5px solid color-mix(in srgb,var(--acc) 45%,transparent)}
 .gsteps{list-style:none;margin:10px 0 0;padding:0;display:grid;gap:8px}
 .gsteps li{display:grid;grid-template-columns:26px minmax(0,1fr);gap:8px;align-items:start;color:var(--mute)}
@@ -1116,8 +1117,6 @@ function alerts() {
       out.push({ k: 'susp', title: `${pname(fid, s.player)} está suspendido`, sub: `${s.reason} · ${nm.length ? 'no juega ' + (nm[0].phase === 'R' ? 'la jornada ' + nm[0].round : PH[nm[0].phase]) + ' vs ' + tname(riv(nm[0])) : 'cumple en su próximo partido'}` });
     });
   });
-  const mineDivs = new Set(S.favs.map(team).filter(Boolean).map(divOf).concat(myTeams().map(divOf)));
-  S.allTeams.filter(t => mineDivs.has(divOf(t)) && !S.favs.includes(t.id)).forEach(t => (t.players || []).filter(p => p.late && Date.now() - p.late.at < 10 * 864e5).forEach(p => out.push({ k: 'ind', title: `Alta extraordinaria en ${t.name}`, sub: `#${p.num} ${p.name} · ${p.late.reason}` })));
   return out.concat(claimAlerts());
 }
 
@@ -1254,7 +1253,7 @@ function teamCard(id, D) {
   ${past.length ? `<h3 style="margin:16px 0 8px">Últimos resultados</h3><div class="list">${past.map(mrow).join('')}</div>` : ''}
   <h3 style="margin:16px 0 8px">Plantel</h3>
   <div class="roster"><div class="h">#</div><div class="h">Jugador</div><div class="h c">G</div><div class="h c">TA</div><div class="h c">TR</div><div class="h"></div>
-  ${(t.players || []).map(p => { const s = D.ps[p.id] || {}; return `<div class="n">${esc(p.num)}</div><div>${esc(p.name)}</div><div class="c">${s.gol || ''}</div><div class="c">${s.am || ''}</div><div class="c">${s.roja || ''}</div><div>${nextOut.includes(p.id) ? '<span class="pill no">Suspendido</span>' : D.risk.some(r => r.player === p.id) ? '<span class="pill y">En riesgo</span>' : ''}</div>`; }).join('')}</div>
+  ${(t.players || []).map(p => { const s = D.ps[p.id] || {}; return `<div class="n">${esc(p.num)}</div><div>${esc(p.name)}</div><div class="c">${s.gol || ''}</div><div class="c">${s.am || ''}</div><div class="c">${s.roja || ''}</div><div>${p.late ? `<span class="pill y" title="${esc(p.late.reason)}">Alta extra</span> ` : ''}${nextOut.includes(p.id) ? '<span class="pill no">Suspendido</span>' : D.risk.some(r => r.player === p.id) ? '<span class="pill y">En riesgo</span>' : ''}</div>`; }).join('')}</div>
   ${D.risk.some(r => r.team === id) ? '<p class="small mute">En riesgo: a una amarilla de ser suspendido.</p>' : ''}`;
 }
 
@@ -1402,7 +1401,7 @@ function aAjustes() {
     <div class="two"><label class="f">Jornadas del torneo (rol abierto)<input id="c-jor" name="jornadas" type="number" min="2" max="60" value="${esc(c.jornadas)}"></label><label class="f">Publicar el rol (días antes)<input id="c-pub" name="publica" type="number" min="0" max="6" value="${esc(c.publica)}"></label></div>
     <div class="two"><label class="f">Cierre de registro de jugadores (jornada)<input id="c-cj" name="cierreJ" type="number" min="0" max="60" value="${esc(c.cierreJ || '')}" placeholder="Sin cierre"></label><label class="f">Tope de jugadores por equipo<input id="c-mx" name="maxJug" type="number" min="7" max="40" value="${esc(c.maxJug)}"></label></div>
     <label class="f">Partidos mínimos para jugar la liguilla<input id="c-ml" name="minLiguilla" type="number" min="0" max="20" value="${esc(c.minLiguilla)}"></label>
-    <p class="small mute" style="margin:-6px 0 0">Un equipo que llega después del cierre registra a sus jugadores hasta antes de su primer partido. Para la liguilla, cada jugador necesita el mínimo de partidos o la mitad de los de su equipo, lo que sea menor; cuenta la lista que pasa el árbitro en Credenciales.</p>
+    <p class="small mute" style="margin:-6px 0 0">Un equipo que llega después del cierre puede registrar jugadores hasta antes de su tercer partido. Para la liguilla, cada jugador necesita haberse presentado al mínimo de partidos (o a la mitad de los de su equipo, lo que sea menor), aunque no haya jugado; cuenta la lista que pasa el árbitro en Credenciales.</p>
     <div class="two"><label class="f">Primera jornada<input id="c-start" name="startDate" type="date" required value="${esc(c.startDate)}"></label><label class="f">Vueltas<select id="c-vueltas" name="vueltas"><option value="1" ${Number(c.vueltas) !== 2 ? 'selected' : ''}>Una vuelta</option><option value="2" ${Number(c.vueltas) === 2 ? 'selected' : ''}>Ida y vuelta</option></select></label></div>
     <label class="f">Canchas (separadas por coma)<input id="c-fields" name="fields" value="${esc(c.fields.join(', '))}"></label>
     <label class="f">Horarios (separados por coma)<input id="c-slots" name="slots" value="${esc(c.slots.join(', '))}"></label>
@@ -1959,7 +1958,7 @@ function indOf(D, m, p) {
   if (m.phase !== 'R' && !eligible(m, p)) return 'noelig';
   return '';
 }
-const IND = { susp: 'Suspendido: no puede jugar este partido', noval: 'No validado por la liga', noelig: 'No elegible para liguilla: le faltan partidos jugados' };
+const IND = { susp: 'Suspendido: no puede jugar este partido', noval: 'No validado por la liga', noelig: 'No elegible para liguilla: le faltan asistencias' };
 const INDS = { susp: 'Suspendido', noval: 'No validado', noelig: 'No elegible para liguilla' };
 /* asistencia: lista del árbitro en credenciales, más quien tuvo gol o tarjeta */
 const tidOfP = pid => (S.allTeams.find(t => (t.players || []).some(p => p.id === pid)) || {}).id;
@@ -1986,7 +1985,7 @@ function reportInd(m) {
     seen[e.player] = 1;
     if (S.claims.some(c => c.auto && c.match === m.id && c.player === e.player)) return;
     const evs = (m.events || []).filter(x => x.player === e.player && x.t !== 'falta').map(x => EVN[x.t].toLowerCase());
-    put('claims', C.uid('c'), { auto: true, type: 'alineacion', ind, match: m.id, team: e.team === m.home ? m.away : m.home, against: e.team, player: e.player, detail: `La cédula registró ${evs.join(', ')} a #${p.num} ${p.name} (${tname(e.team)}), que ${{ susp: 'estaba suspendido para este partido', noval: 'no está validado por la liga', noelig: 'no tenía los partidos mínimos para jugar la liguilla' }[ind]}.`, status: 'abierto', at: Date.now(), by: S.uid || '' });
+    put('claims', C.uid('c'), { auto: true, type: 'alineacion', ind, match: m.id, team: e.team === m.home ? m.away : m.home, against: e.team, player: e.player, detail: `La cédula registró ${evs.join(', ')} a #${p.num} ${p.name} (${tname(e.team)}), que ${{ susp: 'estaba suspendido para este partido', noval: 'no está validado por la liga', noelig: 'no tenía las asistencias mínimas para jugar la liguilla' }[ind]}.`, status: 'abierto', at: Date.now(), by: S.uid || '' });
   });
 }
 function claimAlerts() {
@@ -2098,13 +2097,15 @@ const myTeams = () => S.uid ? S.allTeams.filter(t => (t.owners || []).includes(S
 const isTeamOwner = () => !S.owner && myTeams().length > 0;
 const deadline = () => cfg().cierre || '';
 const closed = () => !!deadline() && today() > deadline();
-/* registro de jugadores: cierra al jugarse la jornada X; un equipo que llega después registra hasta antes de su primer partido */
+/* registro de jugadores: cierra al jugarse la jornada X; un equipo que llega después puede registrar hasta antes de su tercer partido */
+const lateTeam = t => { const X = Number(cfg(divOf(t)).cierreJ) || 0, mine = matchesOf(divOf(t)).filter(m => m.phase === 'R' && m.status !== 'prog' && (m.home === t.id || m.away === t.id)); return { mine, late: !mine.some(m => Number(m.round) < X) }; };
 function rosterClosed(t) {
   if (!t) return closed();
   const did = divOf(t), c = cfg(did), X = Number(c.cierreJ) || 0;
   if (!X) return !!c.cierre && today() > c.cierre;
-  const M = matchesOf(did).filter(m => m.phase === 'R' && m.status !== 'prog');
-  return M.some(m => Number(m.round) >= X) && M.some(m => m.home === t.id || m.away === t.id);
+  if (!matchesOf(did).some(m => m.phase === 'R' && m.status !== 'prog' && Number(m.round) >= X)) return false;
+  const { mine, late } = lateTeam(t);
+  return late ? mine.length >= 2 : true;
 }
 const activeP = t => (t.players || []).filter(p => p.st !== 'rech');
 const lateUsed = t => (t.players || []).filter(p => p.late && p.st !== 'rech').length;
@@ -2131,8 +2132,8 @@ function deadlineLine(t) {
   const X = t ? Number(cfg(divOf(t)).cierreJ) || 0 : 0;
   if (X) {
     if (rosterClosed(t)) return '<div class="banner">El registro de jugadores ya cerró para tu equipo. Solo la liga puede autorizar altas extraordinarias (máximo 2 por torneo).</div>';
-    const late = matchesOf(divOf(t)).some(m => m.phase === 'R' && m.status !== 'prog' && Number(m.round) >= X);
-    return `<p class="small"><b>${late ? 'Registra a todos tus jugadores antes de tu primer partido' : 'El registro de jugadores cierra al jugarse la jornada ' + X}</b> <span class="mute">· máximo ${esc(cfg(divOf(t)).maxJug)} jugadores. Después solo la liga puede autorizar altas.</span></p>`;
+    const reached = matchesOf(divOf(t)).some(m => m.phase === 'R' && m.status !== 'prog' && Number(m.round) >= X), lt = lateTeam(t);
+    return `<p class="small"><b>${reached && lt.late ? `Puedes registrar jugadores hasta antes de tu tercer partido (llevas ${lt.mine.length})` : 'El registro de jugadores cierra al jugarse la jornada ' + X}</b> <span class="mute">· máximo ${esc(cfg(divOf(t)).maxJug)} jugadores. Después solo la liga puede autorizar altas.</span></p>`;
   }
   if (!deadline()) return '<p class="small mute">La liga no ha fijado fecha de cierre de registros.</p>';
   const dd = C.diffDays(today(), deadline());
@@ -2173,7 +2174,7 @@ SH.oplayer = ({ team: tid, p: pid }) => {
   <p class="small mute" style="margin:-4px 0 0">Foto de frente, con la cara visible. El árbitro la usa para validar la identidad.</p>
   <div class="two"><label class="f">Número<input id="op-num" name="num" type="number" min="0" max="99" required value="${esc(p ? p.num : '')}"></label><label class="f">Nombre y apellido<input id="op-name" name="name" required maxlength="40" value="${esc(p ? p.name : '')}"></label></div>
   <label class="f">Fecha de nacimiento<input id="op-dob" name="dob" type="date" ${admin ? '' : 'required'} value="${esc(p && t.dobs ? t.dobs[p.id] || '' : '')}"></label>
-  ${admin && late ? `<label class="f">Motivo del alta extraordinaria (${lateUsed(t)} de 2 usadas)<input id="op-late" name="late" required maxlength="80" placeholder="Ej. sustituye a jugador lesionado"></label><p class="small mute" style="margin:-6px 0 0">Los rivales de la división verán el aviso.</p>` : ''}
+  ${admin && late ? `<label class="f">Motivo del alta extraordinaria (${lateUsed(t)} de 2 usadas)<input id="op-late" name="late" required maxlength="80" placeholder="Ej. sustituye a jugador lesionado"></label><p class="small mute" style="margin:-6px 0 0">Queda marcado como alta extraordinaria en el plantel y en las credenciales, a la vista de todos.</p>` : ''}
   <button class="btn pri" id="op-save">${admin ? 'Guardar jugador aprobado' : 'Enviar a validación'}</button></form>`;
 };
 SH.reject = ({ team: tid, p: pid }) => `<h2>Rechazar</h2><form class="fg" data-form="reject" data-team="${esc(tid)}" data-p="${esc(pid || '')}"><label class="f">Motivo (lo verá el dueño del equipo)<input id="rj-note" name="note" required maxlength="80" placeholder="${pid ? 'Ej. la foto no muestra la cara' : 'Ej. ya existe un equipo con ese nombre'}"></label><button class="btn warn">Rechazar</button></form>`;
@@ -2181,8 +2182,8 @@ SH.creds = id => {
   const m = mById(id); if (!m) return '';
   const D = derive();
   const can = S.write && !isTeamOwner();
-  const side = tid => { const ps = players(tid).slice().sort((a, b) => a.num - b.num), n = ps.filter(p => m.pres && m.pres[p.id]).length; return `<h3 style="margin:14px 0 8px">${esc(tname(tid))}${can ? ` <span class="small mute">· ${n} presentes</span>` : ''}</h3><div class="creds">${ps.map(p => { const ind = indOf(D, m, p), on = !!(m.pres && m.pres[p.id]); return `<${can ? 'button' : 'div'} class="cred ${ind ? 'bad' : ''} ${on ? 'on' : ''}" ${can ? `data-act="pres" data-m="${esc(m.id)}" data-p="${esc(p.id)}" aria-pressed="${on}"` : ''}>${avatar(p, 'lg')}<b class="num">${esc(p.num)}</b><span>${esc(p.name)}</span>${ind ? `<small>${INDS[ind]}</small>` : on ? '<small class="ok">Presente</small>' : ''}</${can ? 'button' : 'div'}>`; }).join('') || '<p class="mute">Sin jugadores.</p>'}</div>`; };
-  return `<h2>Credenciales</h2><p class="mute" style="margin-top:-6px">Compara cada foto con el jugador${can ? ' y toca a los que se presentan: la lista cuenta para poder jugar la liguilla' : ''}. Los marcados en rojo no pueden jugar.</p>${side(m.home)}${side(m.away)}`;
+  const side = tid => { const ps = players(tid).slice().sort((a, b) => a.num - b.num), n = ps.filter(p => m.pres && m.pres[p.id]).length; return `<div class="row" style="margin:14px 0 8px"><h3 class="sp" style="margin:0">${esc(tname(tid))}${can ? ` <span class="small mute">· ${n} de ${ps.length} presentes</span>` : ''}</h3>${can && ps.length ? `<button class="chip" data-act="presall" data-m="${esc(m.id)}" data-team="${esc(tid)}">${n === ps.length ? 'Quitar todos' : 'Todos llegaron'}</button>` : ''}</div><div class="creds">${ps.map(p => { const ind = indOf(D, m, p), on = !!(m.pres && m.pres[p.id]); return `<${can ? 'button' : 'div'} class="cred ${ind ? 'bad' : ''} ${on ? 'on' : ''}" ${can ? `data-act="pres" data-m="${esc(m.id)}" data-p="${esc(p.id)}" aria-pressed="${on}"` : ''}>${avatar(p, 'lg')}<b class="num">${esc(p.num)}</b><span>${esc(p.name)}</span>${ind ? `<small>${INDS[ind]}</small>` : on ? '<small class="ok">Presente</small>' : ''}${p.late ? `<small class="mute">Alta extra: ${esc(p.late.reason)}</small>` : ''}</${can ? 'button' : 'div'}>`; }).join('') || '<p class="mute">Sin jugadores.</p>'}</div>`; };
+  return `<h2>Credenciales</h2><p class="mute" style="margin-top:-6px">${can ? 'Pasa lista antes del partido: cada jugador que llegó se presenta contigo con su nombre y número; compara su foto y tócalo. Cuenta como asistencia aunque no juegue y sirve para poder jugar la liguilla.' : 'Compara cada foto con el jugador.'} Los marcados en rojo no pueden jugar.</p>${side(m.home)}${side(m.away)}`;
 };
 const saveTeam = t => put('teams', t.id, t);
 const findT = id => clone(S.allTeams.find(x => x.id === id));
@@ -2198,6 +2199,7 @@ Object.assign(ACT, {
   gencode: d => { const t = findT(d.id); t.code = genCode(); saveTeam(t); openSheet('team', t.id); },
   copycode: async d => { try { await navigator.clipboard.writeText(d.code); toast('Código copiado'); } catch (e) { toast('Código: ' + d.code); } },
   creds: d => openSheet('creds', d.id, true),
+  presall: d => { const m = clone(mById(d.m)); if (!m) return; m.pres = m.pres || {}; const ps = players(d.team), all = ps.every(p => m.pres[p.id]); ps.forEach(p => { if (all) delete m.pres[p.id]; else m.pres[p.id] = 1; }); put('matches', m.id, m); },
   pres: d => { const m = clone(mById(d.m)); if (!m) return; m.pres = m.pres || {}; if (m.pres[d.p]) delete m.pres[d.p]; else m.pres[d.p] = 1; put('matches', m.id, m); }
 });
 Object.assign(FORM, {
@@ -2240,7 +2242,7 @@ Object.assign(FORM, {
     Object.assign(p, { name, num });
     if (/^\d{4}-\d{2}-\d{2}$/.test(v.dob || '')) { t2.dobs = Object.assign({}, t2.dobs || {}, { [p.id]: v.dob }); }
     if (photo) { p.photo = photo; delete p.photoUrl; } else if (photoUrl) p.photoUrl = photoUrl;
-    if (admin) { p.st = 'ok'; delete p.note; if (v.late) { p.late = { reason: v.late.trim(), at: Date.now() }; notify('alta', { team: t2.id, player: p.id }); } }
+    if (admin) { p.st = 'ok'; delete p.note; if (v.late) p.late = { reason: v.late.trim(), at: Date.now() }; }
     else { p.st = 'pend'; delete p.note; }
     if (!admin && !p.photo && !p.photoUrl) toast('Guardado sin foto: la liga puede pedírtela');
     S.opPhoto = null; saveTeam(t2);

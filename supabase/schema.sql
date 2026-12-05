@@ -118,7 +118,8 @@ create policy docs_delete on public.docs for delete using (
   public.is_admin(league_id) or (col = 'prefs' and id = auth.uid()::text)
 );
 
--- registro de jugadores cerrado: ya se jugó la jornada de cierre de su división y el equipo ya jugó
+-- registro de jugadores cerrado: ya se jugó la jornada de cierre de su división y el equipo jugó antes del cierre;
+-- un equipo que llegó después puede registrar hasta antes de su tercer partido
 create or replace function public.roster_locked(l uuid, tid text, d text) returns boolean
 language sql stable security definer set search_path = public as $$
   with c as (select body from public.docs where league_id = l and col = 'config' and id = 'league'),
@@ -127,15 +128,16 @@ language sql stable security definer set search_path = public as $$
       nullif((select dv ->> 'cierreJ' from c, jsonb_array_elements(coalesce(c.body -> 'divs', '[]')) dv where dv ->> 'id' = d limit 1), ''),
       nullif(c.body ->> 'cierreJ', ''), '0')::int as cj,
       (select dv ->> 'id' from c, jsonb_array_elements(coalesce(c.body -> 'divs', '[]')) dv limit 1) as d0
-    from c)
+    from c),
+  mine as (select (m.body ->> 'round')::int as r from public.docs m where m.league_id = l and m.col = 'matches'
+      and m.body ->> 'phase' = 'R' and coalesce(m.body ->> 'status', 'prog') <> 'prog' and (m.body ->> 'round') ~ '^\d+$'
+      and (m.body ->> 'home' = tid or m.body ->> 'away' = tid))
   select coalesce((select cj from x), 0) > 0
     and exists (select 1 from public.docs m, x where m.league_id = l and m.col = 'matches'
       and coalesce(m.body ->> 'div', x.d0, '') = coalesce(d, x.d0, '')
       and m.body ->> 'phase' = 'R' and coalesce(m.body ->> 'status', 'prog') <> 'prog'
       and (m.body ->> 'round') ~ '^\d+$' and (m.body ->> 'round')::int >= x.cj)
-    and exists (select 1 from public.docs m where m.league_id = l and m.col = 'matches'
-      and m.body ->> 'phase' = 'R' and coalesce(m.body ->> 'status', 'prog') <> 'prog'
-      and (m.body ->> 'home' = tid or m.body ->> 'away' = tid));
+    and (exists (select 1 from mine, x where mine.r < x.cj) or (select count(*) from mine) >= 2);
 $$;
 
 -- ============ Candado de validación ============
