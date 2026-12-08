@@ -356,8 +356,9 @@ label.f textarea{border-radius:10px;border:1px solid var(--line);background:var(
     <form class="fg" id="jr"><label class="f">Tu nombre<input id="jr-name" required maxlength="60" placeholder="Ej. Árbitro Ramos"></label><label class="f">Código de árbitros<input id="jr-code" required maxlength="6" style="text-transform:uppercase;letter-spacing:.2em"></label><button class="btn pri">Entrar</button></form>`);
     $('#jr').onsubmit = async e => {
       e.preventDefault();
-      const { error } = await sb.rpc('join_referee', { p_league: P.league.id, p_code: $('#jr-code').value, p_name: $('#jr-name').value });
+      const { data, error } = await sb.rpc('join_referee', { p_league: P.league.id, p_code: $('#jr-code').value, p_name: $('#jr-name').value });
       if (error) return toast(error.message);
+      if (!data) return toast('Código de árbitro no válido');
       toast('Listo: ya puedes pitar partidos'); setTimeout(() => location.reload(), 600);
     };
   }
@@ -588,6 +589,7 @@ label.f textarea{border-radius:10px;border:1px solid var(--line);background:var(
   P.claimTeam = async code => {
     const { data, error } = await sb.rpc('claim_team', { p_league: P.league.id, p_code: code });
     if (error) throw err(error);
+    if (!data) throw new Error('Código no válido. Pídelo de nuevo a la liga.');
     await P.db.reload('teams');
     return data;
   };

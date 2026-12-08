@@ -155,6 +155,8 @@ begin
     if exists (select 1 from jsonb_array_elements(coalesce(new.body -> 'players', '[]')) x where coalesce(x ->> 'st', 'ok') <> 'pend') then
       raise exception 'Los jugadores nuevos deben quedar por validar';
     end if;
+    -- la cuota y las prórrogas las pone la liga, nunca quien inscribe
+    new.body := new.body - 'fee' - 'prorroga' - 'prorrogas';
   else
     if (new.body ->> 'st') is distinct from (old.body ->> 'st')
        and not (old.body ->> 'st' = 'rech' and new.body ->> 'st' = 'pend') then
@@ -206,15 +208,29 @@ begin
   return l;
 end $$;
 
--- un dueño vincula su cuenta a su equipo con el código que le da la liga
+-- ============ Intentos con códigos (contra fuerza bruta) ============
+-- más de 10 códigos equivocados en una hora bloquea a esa cuenta una hora
+create table if not exists public.code_attempts (
+  user_id uuid not null, at timestamptz not null default now()
+);
+create index if not exists code_attempts_user on public.code_attempts (user_id, at);
+alter table public.code_attempts enable row level security;
+create or replace function public.code_blocked() returns boolean
+language sql security definer set search_path = public as $$
+  select (select count(*) from public.code_attempts where user_id = auth.uid() and at > now() - interval '1 hour') >= 10;
+$$;
+revoke all on function public.code_blocked() from public, anon, authenticated;
+
+-- un dueño vincula su cuenta a su equipo con el código que le da la liga (devuelve null si el código no es válido)
 create or replace function public.claim_team(p_league uuid, p_code text) returns text
 language plpgsql security definer set search_path = public as $$
 declare tid text;
 begin
   if auth.uid() is null then raise exception 'Inicia sesión primero'; end if;
+  if public.code_blocked() then raise exception 'Demasiados intentos con códigos. Espera una hora o pide ayuda a la liga.'; end if;
   select id into tid from docs where league_id = p_league and col = 'teampriv'
     and upper(body ->> 'code') = upper(trim(p_code)) and char_length(trim(p_code)) = 6 limit 1;
-  if tid is null then raise exception 'Código no válido. Pídelo de nuevo a la liga.'; end if;
+  if tid is null then insert into code_attempts (user_id) values (auth.uid()); return null; end if;
   perform set_config('cachirul.bypass', 'on', true);
   update docs set body = jsonb_set(body, '{owners}',
       (select coalesce(jsonb_agg(distinct v), '[]'::jsonb) from jsonb_array_elements_text(coalesce(body -> 'owners', '[]') || to_jsonb(auth.uid()::text)) v))
@@ -222,14 +238,16 @@ begin
   return tid;
 end $$;
 
--- un árbitro entra a la liga con el código de árbitros
+-- un árbitro entra a la liga con el código de árbitros (devuelve false si el código no es válido)
 create or replace function public.join_referee(p_league uuid, p_code text, p_name text) returns boolean
 language plpgsql security definer set search_path = public as $$
 begin
   if auth.uid() is null then raise exception 'Inicia sesión primero'; end if;
+  if public.code_blocked() then raise exception 'Demasiados intentos con códigos. Espera una hora o pide ayuda a la liga.'; end if;
   if not exists (select 1 from docs where league_id = p_league and col = 'leaguepriv' and id = 'codes'
                  and upper(body ->> 'ref') = upper(trim(p_code)) and char_length(trim(p_code)) = 6) then
-    raise exception 'Código de árbitro no válido';
+    insert into code_attempts (user_id) values (auth.uid());
+    return false;
   end if;
   insert into members (league_id, user_id, role, name, email)
     values (p_league, auth.uid(), 'referee', left(trim(p_name), 60), auth.jwt() ->> 'email')
