@@ -274,6 +274,23 @@ label.f textarea{border-radius:10px;border:1px solid var(--line);background:var(
   const sb = window.supabase.createClient(CFG.url, CFG.anon, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, flowType: 'implicit' } });
   const P = window.CPLAT = { sb, league: null, session: null, roles: [], ready: null };
   window.CACHIRUL_BLOB = CFG.url + '/storage/v1/object/public/photos/';
+  /* fotos privadas: enlaces firmados de 1 hora, pedidos en lote; sin permiso se muestran iniciales */
+  const signed = {}, pendingPh = new Set(); let phTimer = null;
+  window.CACHIRUL_PHOTO = id => {
+    const hit = signed[id];
+    if (hit && hit.exp > Date.now()) return hit.url;
+    if (!P.session) return '';
+    pendingPh.add(id); clearTimeout(phTimer); phTimer = setTimeout(flushPhotos, 40);
+    return hit ? hit.url : '';
+  };
+  async function flushPhotos() {
+    const ids = [...pendingPh]; pendingPh.clear(); if (!ids.length || !sb) return;
+    const { data } = await sb.storage.from('photos').createSignedUrls(ids, 3600).catch(() => ({ data: null }));
+    let got = false;
+    ids.forEach(id => { signed[id] = { url: '', exp: Date.now() + 600e3 }; });
+    (data || []).forEach(d => { if (d && d.path && d.signedUrl) { signed[d.path] = { url: d.signedUrl, exp: Date.now() + 3300e3 }; got = true; } });
+    if (got && window.CACHIRUL_RERENDER) window.CACHIRUL_RERENDER();
+  }
   const $ = s => document.querySelector(s);
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const slug = (location.pathname.split('/')[1] || '').toLowerCase();
@@ -1487,7 +1504,7 @@ const SH = {
     <p class="mute">${esc(fmtD(m.date))} · ${esc(m.time)} · ${esc(m.field)}${m.ref ? ' · Árbitro: ' + esc(m.ref) : ''}${m.status !== 'prog' ? ` · Faltas ${f(m.home)}-${f(m.away)}` : ''}</p>
     ${evs.map(e => `<div class="ev"><span class="mn">${e.min ? esc(e.min) + "'" : '–'}</span><span class="ic ${esc(e.t)}"></span><div><div style="font-weight:600">${esc(e.player ? pname(e.team, e.player) : 'Jugador no registrado')}</div><div class="small mute">${EVN[e.t]}${e.reason ? ' (' + esc(e.reason) + ')' : ''} · ${esc(tname(e.team))}${indTag(e)}</div></div><span></span></div>`).join('') || (m.status === 'prog' ? '' : '<p class="mute">Sin goles ni tarjetas.</p>')}
     ${adjBlock(m)}${m.notes ? `<div class="card" style="margin-top:10px"><b>Incidencias del árbitro</b><p class="small regl" style="margin:4px 0 0">${esc(m.notes)}</p></div>` : ''}
-    <div class="row" style="margin-top:14px">${m.status === 'fin' && CAP.dl ? `<button class="btn pri" data-act="share" data-id="${esc(m.id)}">Compartir resultado</button>` : ''}${canRef() ? `<button class="btn ${m.status === 'fin' && CAP.dl ? '' : 'pri'}" data-act="pitar" data-id="${esc(m.id)}">Abrir cédula</button>` : ''}${S.admin ? `<button class="btn" data-act="editmatch" data-id="${esc(m.id)}">Editar partido</button>` : ''}${S.write && CAP.dl && m.status !== 'fin' ? `<button class="btn" data-act="printm" data-id="${esc(m.id)}">Imprimir cédula</button>` : ''}</div>${claimBlock(m)}${m.source === 'foto' ? `<p class="small mute">Capturado desde la cédula en papel${m.review && m.review.at ? ' y confirmado el ' + esc(fmtD(new Date(m.review.at - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10))) + ' a las ' + esc(new Date(m.review.at).toTimeString().slice(0, 5)) : ''}.</p>${m.review && /^[\w-]+$/.test(m.review.photo || '') ? `<img class="shot" src="${esc((window.CACHIRUL_BLOB || '/_blob/') + m.review.photo)}" alt="Cédula original" data-act="zoomph">` : ''}` : ''}`;
+    <div class="row" style="margin-top:14px">${m.status === 'fin' && CAP.dl ? `<button class="btn pri" data-act="share" data-id="${esc(m.id)}">Compartir resultado</button>` : ''}${canRef() ? `<button class="btn ${m.status === 'fin' && CAP.dl ? '' : 'pri'}" data-act="pitar" data-id="${esc(m.id)}">Abrir cédula</button>` : ''}${S.admin ? `<button class="btn" data-act="editmatch" data-id="${esc(m.id)}">Editar partido</button>` : ''}${S.write && CAP.dl && m.status !== 'fin' ? `<button class="btn" data-act="printm" data-id="${esc(m.id)}">Imprimir cédula</button>` : ''}</div>${claimBlock(m)}${m.source === 'foto' ? `<p class="small mute">Capturado desde la cédula en papel${m.review && m.review.at ? ' y confirmado el ' + esc(fmtD(new Date(m.review.at - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10))) + ' a las ' + esc(new Date(m.review.at).toTimeString().slice(0, 5)) : ''}.</p>${m.review && /^[\w-]+$/.test(m.review.photo || '') ? `<img class="shot" src="${esc(window.CACHIRUL_PHOTO ? window.CACHIRUL_PHOTO(m.review.photo) : '/_blob/' + m.review.photo)}" alt="Cédula original" data-act="zoomph">` : ''}` : ''}`;
   },
   pick({ t, team: tid }) {
     const m = mById(S.ref); if (!m) return '';
@@ -2111,7 +2128,7 @@ Object.assign(FORM, {
 const okT = t => !t.st || t.st === 'ok';
 const okP = p => !p.st || p.st === 'ok';
 const isId = s => /^[\w-]+$/.test(s || '');
-const photoSrc = p => p && isId(p.photo) ? (window.CACHIRUL_BLOB || '/_blob/') + p.photo : (p && typeof p.photoUrl === 'string' && p.photoUrl.startsWith('blob:') ? p.photoUrl : '');
+const photoSrc = p => p && isId(p.photo) ? (window.CACHIRUL_PHOTO ? window.CACHIRUL_PHOTO(p.photo) : '/_blob/' + p.photo) : (p && typeof p.photoUrl === 'string' && p.photoUrl.startsWith('blob:') ? p.photoUrl : '');
 const avatar = (p, cls) => { const s = photoSrc(p); return s ? `<img class="ava ${cls || ''}" src="${esc(s)}" alt="">` : `<span class="ava none ${cls || ''}">${esc(initials(p && p.name))}</span>`; };
 const myTeams = () => S.uid ? S.allTeams.filter(t => (t.owners || []).includes(S.uid)) : [];
 const isTeamOwner = () => !S.owner && myTeams().length > 0;
@@ -2539,6 +2556,8 @@ function pubNotify(ev, data) {
   if (!PUB || !PUB.league || !PUB.session) return;
   setTimeout(() => fetch('/api/notify', { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + PUB.session.access_token }, body: JSON.stringify({ league: PUB.league.id, ev, data }) }).catch(() => {}), 2500);
 }
+/* vuelve a pintar cuando llegan los enlaces firmados de las fotos */
+window.CACHIRUL_RERENDER = () => { try { render(); } catch (e) {} };
 
 document.title = PUB && PUB.league ? PUB.league.name + ' · Cachirul' : 'Cachirul';
 PUB.start().then(ok => { if (ok) { document.title = PUB.league.name + ' · Cachirul'; boot(); } });

@@ -50,3 +50,5 @@ function pubNotify(ev, data) {
   if (!PUB || !PUB.league || !PUB.session) return;
   setTimeout(() => fetch('/api/notify', { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + PUB.session.access_token }, body: JSON.stringify({ league: PUB.league.id, ev, data }) }).catch(() => {}), 2500);
 }
+/* vuelve a pintar cuando llegan los enlaces firmados de las fotos */
+window.CACHIRUL_RERENDER = () => { try { render(); } catch (e) {} };

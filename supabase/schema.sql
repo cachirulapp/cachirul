@@ -284,8 +284,8 @@ exception when duplicate_object then null; end $$;
 
 -- ============ Fotos (Storage) ============
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
-values ('photos', 'photos', true, 4194304, array['image/jpeg', 'image/png', 'image/webp'])
-on conflict (id) do update set public = true, file_size_limit = 4194304, allowed_mime_types = array['image/jpeg', 'image/png', 'image/webp'];
+values ('photos', 'photos', false, 4194304, array['image/jpeg', 'image/png', 'image/webp'])
+on conflict (id) do update set public = false, file_size_limit = 4194304, allowed_mime_types = array['image/jpeg', 'image/png', 'image/webp'];
 
 -- nombre de archivo: <id de liga>_<aleatorio>.jpg ; sube quien es árbitro/admin o dueño de un equipo de esa liga
 create or replace function public.can_upload(objname text) returns boolean
@@ -295,6 +295,20 @@ begin
   begin l := left(objname, 36)::uuid; exception when others then return false; end;
   return public.is_ref(l) or public.owns_any(l);
 end $$;
+
+-- fotos privadas: las ven la liga, sus árbitros y el dueño del equipo del jugador; el público ve iniciales
+create or replace function public.can_view_photo(objname text) returns boolean
+language plpgsql stable security definer set search_path = public as $$
+declare l uuid;
+begin
+  begin l := left(objname, 36)::uuid; exception when others then return false; end;
+  return public.is_ref(l) or exists (
+    select 1 from docs t, jsonb_array_elements(coalesce(t.body -> 'players', '[]')) p
+    where t.league_id = l and t.col = 'teams' and coalesce(t.body -> 'owners', '[]') ? auth.uid()::text and p ->> 'photo' = objname);
+end $$;
+drop policy if exists photos_select on storage.objects;
+create policy photos_select on storage.objects for select to authenticated
+  using (bucket_id = 'photos' and public.can_view_photo(name));
 
 drop policy if exists photos_insert on storage.objects;
 create policy photos_insert on storage.objects for insert to authenticated

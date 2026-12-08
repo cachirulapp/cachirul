@@ -12,8 +12,8 @@ def rep(a, b, n=1):
     app = app.replace(a, b)
 
 # fotos: servidas desde Supabase Storage
-rep("'/_blob/' + p.photo", "(window.CACHIRUL_BLOB || '/_blob/') + p.photo")
-rep('src="/_blob/${esc(m.review.photo)}"', 'src="${esc((window.CACHIRUL_BLOB || \'/_blob/\') + m.review.photo)}"')
+rep("'/_blob/' + p.photo", "(window.CACHIRUL_PHOTO ? window.CACHIRUL_PHOTO(p.photo) : '/_blob/' + p.photo)")
+rep('src="/_blob/${esc(m.review.photo)}"', 'src="${esc(window.CACHIRUL_PHOTO ? window.CACHIRUL_PHOTO(m.review.photo) : \'/_blob/\' + m.review.photo)}"')
 # quién ve la pestaña Árbitro y la cédula
 rep("S.write && !isTeamOwner() ? ['arbitro']", "canRef() ? ['arbitro']")
 rep("""${S.write ? `<button class="btn ${m.status === 'fin' && CAP.dl ? '' : 'pri'}" data-act="pitar\"""", """${canRef() ? `<button class="btn ${m.status === 'fin' && CAP.dl ? '' : 'pri'}" data-act="pitar\"""")

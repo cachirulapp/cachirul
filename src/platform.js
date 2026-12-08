@@ -6,6 +6,23 @@
   const sb = window.supabase.createClient(CFG.url, CFG.anon, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, flowType: 'implicit' } });
   const P = window.CPLAT = { sb, league: null, session: null, roles: [], ready: null };
   window.CACHIRUL_BLOB = CFG.url + '/storage/v1/object/public/photos/';
+  /* fotos privadas: enlaces firmados de 1 hora, pedidos en lote; sin permiso se muestran iniciales */
+  const signed = {}, pendingPh = new Set(); let phTimer = null;
+  window.CACHIRUL_PHOTO = id => {
+    const hit = signed[id];
+    if (hit && hit.exp > Date.now()) return hit.url;
+    if (!P.session) return '';
+    pendingPh.add(id); clearTimeout(phTimer); phTimer = setTimeout(flushPhotos, 40);
+    return hit ? hit.url : '';
+  };
+  async function flushPhotos() {
+    const ids = [...pendingPh]; pendingPh.clear(); if (!ids.length || !sb) return;
+    const { data } = await sb.storage.from('photos').createSignedUrls(ids, 3600).catch(() => ({ data: null }));
+    let got = false;
+    ids.forEach(id => { signed[id] = { url: '', exp: Date.now() + 600e3 }; });
+    (data || []).forEach(d => { if (d && d.path && d.signedUrl) { signed[d.path] = { url: d.signedUrl, exp: Date.now() + 3300e3 }; got = true; } });
+    if (got && window.CACHIRUL_RERENDER) window.CACHIRUL_RERENDER();
+  }
   const $ = s => document.querySelector(s);
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const slug = (location.pathname.split('/')[1] || '').toLowerCase();
